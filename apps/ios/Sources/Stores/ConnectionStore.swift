@@ -64,8 +64,25 @@ final class ConnectionStore: ObservableObject {
 
     // MARK: - Connect
 
-    func connect(to server: ServerConnection, authManager: AuthManager) async {
+    func connect(to requestedServer: ServerConnection, authManager: AuthManager) async {
         state = .connecting
+        var server = requestedServer
+        if let tunnelId = server.tunnelId {
+            do {
+                let port = try await TunnelManager.shared.forward(
+                    serverID: tunnelId,
+                    preferredPort: server.url.port
+                )
+                if port != server.url.port,
+                   let updated = authManager.updateTunnelPort(port, for: server.id) {
+                    server = updated
+                }
+            } catch {
+                logger.error("Tunnel failed: \(error.localizedDescription, privacy: .public)")
+                state = .error("Remote tunnel unavailable: \(error.localizedDescription)")
+                return
+            }
+        }
         await graphqlClient.configure(server: server)
 
         do {
@@ -230,7 +247,7 @@ final class ConnectionStore: ObservableObject {
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
 
         do {
-            let (_, response) = try await URLSession.shared.data(for: request)
+            let (_, response) = try await MoltisURLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 return "Server did not return a valid HTTP response while validating WebSocket credentials."
             }

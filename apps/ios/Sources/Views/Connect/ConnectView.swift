@@ -15,6 +15,8 @@ struct ConnectView: View {
     @State private var authMode: AuthMode = .check
     @State private var serverTrustStates: [String: ServerTrustState] = [:]
     @State private var serverPublicIdentity: [String: ServerPublicIdentity] = [:]
+    @State private var showPairingScanner = false
+    @State private var isPairing = false
 
     enum AuthMode {
         case check
@@ -34,6 +36,26 @@ struct ConnectView: View {
     var body: some View {
         NavigationStack {
             Form {
+                // Remote access through the iroh tunnel
+                Section {
+                    Button {
+                        showPairingScanner = true
+                    } label: {
+                        HStack {
+                            Label("Scan pairing QR code", systemImage: "qrcode.viewfinder")
+                            Spacer()
+                            if isPairing {
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(isPairing)
+                } header: {
+                    Text("Connect from anywhere")
+                } footer: {
+                    Text("On the Moltis machine, run moltis-tunnel pair and scan the code. No VPN or open port is needed.")
+                }
+
                 // Saved servers
                 if !authManager.servers.isEmpty {
                     Section("Saved Servers") {
@@ -245,6 +267,11 @@ struct ConnectView: View {
                 }
             }
             .navigationTitle("Connect")
+            .sheet(isPresented: $showPairingScanner) {
+                PairingScannerView { code in
+                    Task { await pairThroughTunnel(code: code) }
+                }
+            }
             .onAppear {
                 bonjourBrowser.start()
                 Task {
@@ -268,6 +295,24 @@ struct ConnectView: View {
     }
 
     // MARK: - Actions
+
+    private func pairThroughTunnel(code: String) async {
+        isPairing = true
+        defer { isPairing = false }
+        do {
+            let tunnel = try await TunnelManager.shared.pair(
+                code: code,
+                deviceName: UIDevice.current.name
+            )
+            let port = try await TunnelManager.shared.forward(serverID: tunnel.id, preferredPort: nil)
+            authManager.pendingTunnelId = tunnel.id
+            serverURL = "\(tunnel.scheme)://127.0.0.1:\(port)"
+            authMode = .check
+            await checkServer()
+        } catch {
+            showError(message: error.localizedDescription)
+        }
+    }
 
     private func selectDiscovered(_ server: DiscoveredServer) {
         if let discoveredURL = server.url {
@@ -501,7 +546,7 @@ struct ConnectView: View {
         request.timeoutInterval = 4
 
         do {
-            let (_, response) = try await URLSession.shared.data(for: request)
+            let (_, response) = try await MoltisURLSession.shared.data(for: request)
             if response is HTTPURLResponse {
                 return .trusted
             }

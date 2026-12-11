@@ -6,6 +6,8 @@ struct ServerConnection: Identifiable, Codable, Equatable {
     var url: URL
     var emoji: String?
     var keychainKey: String
+    /// Paired iroh tunnel gateway id; `url` then points at its loopback port.
+    var tunnelId: String?
 
     init(id: UUID = UUID(), name: String, url: URL, emoji: String? = nil) {
         self.id = id

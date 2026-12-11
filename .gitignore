@@ -24,6 +24,7 @@ apps/ios/Moltis.xcodeproj/
 apps/ios/.derivedData*/
 apps/ios/.tools/
 apps/ios/local.xcconfig
+apps/ios/build/
 crates/web/ui/node_modules/
 crates/web/ui/playwright-report/
 crates/web/ui/test-results/

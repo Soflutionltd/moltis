@@ -20,7 +20,7 @@ actor MoltisGraphQLClient {
 
         let store = ApolloStore(cache: InMemoryNormalizedCache())
         let transport = RequestChainNetworkTransport(
-            urlSession: URLSession(configuration: .default),
+            urlSession: MoltisURLSession.make(),
             interceptorProvider: DefaultInterceptorProvider.shared,
             store: store,
             endpointURL: server.graphqlURL,

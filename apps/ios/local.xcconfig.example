@@ -4,3 +4,9 @@
 // Find your team ID: Xcode > Settings > Accounts > select team > Team ID
 // Or: https://developer.apple.com/account → Membership Details
 DEVELOPMENT_TEAM = XXXXXXXXXX
+
+// Optional: build under your own bundle identifier. The App Group is not
+// used by the code yet, so a fork can sign without it:
+// MOLTIS_BUNDLE_ID = com.example.moltis
+// MOLTIS_APP_ENTITLEMENTS = Signing/NoAppGroup.entitlements
+// MOLTIS_WIDGET_ENTITLEMENTS = Signing/NoAppGroup.entitlements

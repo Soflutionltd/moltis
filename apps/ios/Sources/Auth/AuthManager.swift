@@ -258,6 +258,9 @@ final class AuthManager: ObservableObject {
     @Published var activeServer: ServerConnection?
     @Published var isAuthenticating = false
     @Published var authError: String?
+    /// Tunnel gateway being set up; attached to the next server saved on a
+    /// loopback URL.
+    var pendingTunnelId: String?
 
     private let logger = Logger(subsystem: "org.moltis.ios", category: "auth")
     private let serversKey = "saved_servers"
@@ -299,7 +302,7 @@ final class AuthManager: ObservableObject {
         request.httpMethod = "GET"
         request.timeoutInterval = 10
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await MoltisURLSession.shared.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw AuthError.invalidURL
         }
@@ -395,7 +398,7 @@ final class AuthManager: ObservableObject {
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = 10
 
-        let (_, response) = try await URLSession.shared.data(for: request)
+        let (_, response) = try await MoltisURLSession.shared.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse,
               httpResponse.statusCode == 200 else {
             throw AuthError.invalidCredentials
@@ -461,8 +464,32 @@ final class AuthManager: ObservableObject {
 
     // MARK: - Private helpers
 
+    /// Points a tunnel server at the loopback port the tunnel opened.
+    func updateTunnelPort(_ port: Int, for serverID: UUID) -> ServerConnection? {
+        guard let idx = servers.firstIndex(where: { $0.id == serverID }),
+              var components = URLComponents(url: servers[idx].url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        components.port = port
+        guard let url = components.url else { return nil }
+        if servers[idx].url != url {
+            servers[idx].url = url
+            if activeServer?.id == serverID {
+                activeServer = servers[idx]
+            }
+            saveServers()
+        }
+        return servers[idx]
+    }
+
     private func upsertAndActivate(_ server: ServerConnection) {
         var serverToPersist = server
+        if serverToPersist.tunnelId == nil,
+           let tunnelId = pendingTunnelId,
+           serverToPersist.url.host == "127.0.0.1" {
+            serverToPersist.tunnelId = tunnelId
+            pendingTunnelId = nil
+        }
         if let idx = servers.firstIndex(where: { $0.url == server.url }) {
             if serverToPersist.emoji == nil {
                 serverToPersist.emoji = servers[idx].emoji
@@ -497,7 +524,7 @@ final class AuthManager: ObservableObject {
             request.timeoutInterval = 10
 
             do {
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await MoltisURLSession.shared.data(for: request)
                 guard let httpResponse = response as? HTTPURLResponse,
                       httpResponse.statusCode == 200 else {
                     continue
@@ -528,7 +555,7 @@ final class AuthManager: ObservableObject {
         request.httpBody = try JSONEncoder().encode(["password": password])
         request.timeoutInterval = 10
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await MoltisURLSession.shared.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw AuthError.invalidURL
         }
@@ -558,7 +585,7 @@ final class AuthManager: ObservableObject {
         beginRequest.httpMethod = "POST"
         beginRequest.timeoutInterval = 10
 
-        let (beginData, beginResponse) = try await URLSession.shared.data(for: beginRequest)
+        let (beginData, beginResponse) = try await MoltisURLSession.shared.data(for: beginRequest)
         guard let beginHttpResponse = beginResponse as? HTTPURLResponse else {
             throw AuthError.invalidURL
         }
@@ -606,7 +633,7 @@ final class AuthManager: ObservableObject {
         finishRequest.httpBody = try JSONEncoder().encode(finishPayload)
         finishRequest.timeoutInterval = 10
 
-        let (finishData, finishResponse) = try await URLSession.shared.data(for: finishRequest)
+        let (finishData, finishResponse) = try await MoltisURLSession.shared.data(for: finishRequest)
         guard let finishHttpResponse = finishResponse as? HTTPURLResponse else {
             throw AuthError.invalidURL
         }
@@ -662,7 +689,7 @@ final class AuthManager: ObservableObject {
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await MoltisURLSession.shared.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse,
               httpResponse.statusCode == 200 else {
             let body = String(data: data, encoding: .utf8) ?? "Unknown error"

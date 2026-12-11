@@ -34,7 +34,12 @@ targets:
       - path: Assets.xcassets
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.moltis.ios
+        PRODUCT_BUNDLE_IDENTIFIER: "$(MOLTIS_BUNDLE_ID:default=org.moltis.ios)"
+        INFOPLIST_KEY_NSCameraUsageDescription: "Moltis uses the camera to scan the pairing code of your gateway."
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Tunnel/Moltis-Bridging-Header.h
+        LIBRARY_SEARCH_PATHS: "$(SRCROOT)/build/rust/$(PLATFORM_NAME)"
+        OTHER_LDFLAGS: "-lmoltis_iroh_tunnel_ffi -framework SystemConfiguration -framework Security"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Info.plist
         SWIFT_EMIT_LOC_STRINGS: NO
@@ -44,7 +49,11 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
-        CODE_SIGN_ENTITLEMENTS: Moltis.entitlements
+        CODE_SIGN_ENTITLEMENTS: "$(MOLTIS_APP_ENTITLEMENTS:default=Moltis.entitlements)"
+    preBuildScripts:
+      - name: Build iroh tunnel
+        script: "\"${SRCROOT}/../../scripts/build-ios-tunnel.sh\""
+        basedOnDependencyAnalysis: false
     dependencies:
       - target: MoltisWidgetExtension
         embed: true
@@ -65,9 +74,9 @@ targets:
       - path: Sources/LiveActivity/MoltisActivityAttributes.swift
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.moltis.ios.widget
+        PRODUCT_BUNDLE_IDENTIFIER: "$(MOLTIS_BUNDLE_ID:default=org.moltis.ios).widget"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Widget/Info.plist
         SWIFT_EMIT_LOC_STRINGS: NO
-        CODE_SIGN_ENTITLEMENTS: Widget/MoltisWidgetExtension.entitlements
+        CODE_SIGN_ENTITLEMENTS: "$(MOLTIS_WIDGET_ENTITLEMENTS:default=Widget/MoltisWidgetExtension.entitlements)"
         TARGETED_DEVICE_FAMILY: "1,2"

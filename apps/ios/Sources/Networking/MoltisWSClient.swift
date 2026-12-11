@@ -75,7 +75,7 @@ actor MoltisWSClient {
         apiKey: String
     ) async throws -> HelloOkPayload {
         logger.info("Opening WebSocket \(server.wsURL.absoluteString, privacy: .public)")
-        let session = URLSession(configuration: .default)
+        let session = MoltisURLSession.make()
         self.session = session
 
         var request = URLRequest(url: server.wsURL)
