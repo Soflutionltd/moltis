@@ -21,6 +21,11 @@ use moltis_common::hooks::{ChannelBinding, HookAction, HookPayload, HookRegistry
 use crate::{
     model::{ChatMessage, ToolCall, Usage, UserContent},
     response_sanitizer::clean_response,
+    silent_success_detector::{
+        SilentSuccessAction, SilentSuccessDetector,
+        format_intervention_message as format_silent_success_intervention_message,
+        format_strip_tools_message as format_silent_success_strip_tools_message,
+    },
     tool_loop_detector::{
         LoopDetectorAction, ToolLoopDetector, format_intervention_message,
         format_strip_tools_message,
@@ -176,6 +181,13 @@ pub enum RunnerEvent {
     LoopInterventionFired {
         stage: u8,
         tool_name: String,
+    },
+    /// The silent-success detector fired after observing consecutive turns
+    /// that each ran a successful tool call without producing a substantive
+    /// assistant text response. `stage` is 1 for the nudge intervention and
+    /// 2 for the stronger tool-stripping escalation.
+    SilentSuccessInterventionFired {
+        stage: u8,
     },
 }
 
@@ -611,6 +623,50 @@ fn apply_loop_detector_intervention(
                 });
             }
             messages.push(ChatMessage::user(format_strip_tools_message()));
+            *strip_tools_next_iter = true;
+        },
+    }
+}
+
+/// Consume the silent-success detector's post-batch action (if any) and
+/// apply it to the runner state: push the directive user message into
+/// `messages`, emit the `SilentSuccessInterventionFired` UI event, and set
+/// `strip_tools_next_iter` when stage 2 fires.
+///
+/// Mirrors `apply_loop_detector_intervention` but for the
+/// `SilentSuccessDetector`. Both detectors can fire in the same batch; the
+/// runner applies them in order (failure-loop first, silent-success second)
+/// because a failure-loop intervention also addresses silent-success
+/// symptoms (no text response).
+fn apply_silent_success_intervention(
+    detector: &mut SilentSuccessDetector,
+    messages: &mut Vec<ChatMessage>,
+    strip_tools_next_iter: &mut bool,
+    on_event: Option<&OnEvent>,
+) {
+    if !detector.is_enabled() {
+        return;
+    }
+    match detector.consume_pending_action() {
+        SilentSuccessAction::None => {},
+        SilentSuccessAction::InjectNudge => {
+            let window_len = detector.window_snapshot().len();
+            let intervention = format_silent_success_intervention_message(window_len);
+            info!(
+                window_len,
+                "silent-success detector fired (stage 1): injecting directive intervention"
+            );
+            if let Some(cb) = on_event {
+                cb(RunnerEvent::SilentSuccessInterventionFired { stage: 1 });
+            }
+            messages.push(ChatMessage::user(intervention));
+        },
+        SilentSuccessAction::StripTools => {
+            info!("silent-success detector fired (stage 2): stripping tools for next iteration");
+            if let Some(cb) = on_event {
+                cb(RunnerEvent::SilentSuccessInterventionFired { stage: 2 });
+            }
+            messages.push(ChatMessage::user(format_silent_success_strip_tools_message()));
             *strip_tools_next_iter = true;
         },
     }

@@ -217,6 +217,8 @@ pub(super) fn build_schema_map() -> KnownKeys {
             ("registry_mode", Leaf),
             ("agent_loop_detector_window", Leaf),
             ("agent_loop_detector_strip_tools_on_second_fire", Leaf),
+            ("silent_success_detector_window", Leaf),
+            ("silent_success_detector_strip_tools_on_second_fire", Leaf),
         ]))
     };
 

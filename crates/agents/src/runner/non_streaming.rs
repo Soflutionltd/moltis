@@ -23,7 +23,8 @@ use crate::{
 use super::{
     AUTO_CONTINUE_NUDGE, AgentRunError, AgentRunResult, MALFORMED_TOOL_RETRY_PROMPT, OnEvent,
     RunnerEvent, UsageAccumulator, apply_loop_detector_intervention,
-    channel_binding_from_tool_context, dispatch_after_llm_call_hook, empty_tool_name_retry_prompt,
+    apply_silent_success_intervention, channel_binding_from_tool_context,
+    dispatch_after_llm_call_hook, empty_tool_name_retry_prompt,
     explicit_shell_command_from_user_content, find_empty_tool_name_call, finish_agent_run,
     has_named_tool_call, is_substantive_answer_text, record_answer_text, resolve_tool_lookup,
     retry::{
@@ -34,6 +35,7 @@ use super::{
     tool_result::sanitize_tool_result,
 };
 
+use crate::silent_success_detector::{SilentSuccessDetector, TurnFingerprint};
 use crate::tool_loop_detector::ToolLoopDetector;
 
 /// Run the agent loop: send messages to the LLM, execute tool calls, repeat.
@@ -135,6 +137,10 @@ pub async fn run_agent_loop_with_context(
         config.tools.agent_loop_detector_window,
         config.tools.agent_loop_detector_strip_tools_on_second_fire,
     );
+    let mut silent_success_detector = SilentSuccessDetector::new(
+        config.tools.silent_success_detector_window,
+        config.tools.silent_success_detector_strip_tools_on_second_fire,
+    );
     let mut strip_tools_next_iter = false;
 
     loop {
@@ -158,6 +164,7 @@ pub async fn run_agent_loop_with_context(
         if strip_tools_next_iter {
             strip_tools_next_iter = false;
             loop_detector.clear_strip_tools();
+            silent_success_detector.clear_strip_tools();
         }
 
         super::enforce_tool_result_context_budget(
@@ -448,6 +455,10 @@ pub async fn run_agent_loop_with_context(
         // Execute tool calls concurrently.
         total_tool_calls += response.tool_calls.len();
 
+        // Track whether at least one tool call in this iteration succeeded,
+        // for the silent-success detector.
+        let mut any_tool_call_succeeded = false;
+
         // Build futures for all tool calls (executed concurrently).
         //
         // Pre-dispatch schema validation runs synchronously against each
@@ -645,6 +656,7 @@ pub async fn run_agent_loop_with_context(
             if success {
                 info!(tool = %tc.name, id = %tc.id, "tool execution succeeded");
                 trace!(tool = %tc.name, result = %result, "tool result");
+                any_tool_call_succeeded = true;
             } else if rejected {
                 warn!(
                     tool = %tc.name,
@@ -736,9 +748,34 @@ pub async fn run_agent_loop_with_context(
             messages.push(ChatMessage::tool(&tc.id, &tool_result_str));
         }
 
+        // Record this turn's outcome for the silent-success detector. A turn
+        // that ran a successful tool call without producing a substantive
+        // assistant text response is a candidate for intervention. The
+        // authoritative decision is derived AFTER recording via
+        // `consume_pending_action()` in `apply_silent_success_intervention`.
+        if silent_success_detector.is_enabled() {
+            let response_text = response.text.as_deref().unwrap_or("");
+            let fp = TurnFingerprint::new(
+                any_tool_call_succeeded,
+                is_substantive_answer_text(response_text),
+            );
+            let _ = silent_success_detector.record(fp);
+        }
+
         // Apply loop-detector intervention if one fired during this batch.
         apply_loop_detector_intervention(
             &mut loop_detector,
+            &mut messages,
+            &mut strip_tools_next_iter,
+            on_event,
+        );
+
+        // Apply silent-success intervention if one fired during this batch.
+        // Ordered after the loop-detector intervention so that a stage-2
+        // strip from either detector wins (they share the same
+        // `strip_tools_next_iter` flag).
+        apply_silent_success_intervention(
+            &mut silent_success_detector,
             &mut messages,
             &mut strip_tools_next_iter,
             on_event,

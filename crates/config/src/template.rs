@@ -316,6 +316,8 @@ max_tool_result_bytes = 50000     # Max bytes per tool result before truncation 
 # registry_mode = "full"          # "full" = all schemas every turn, "lazy" = tool_search discovery
 agent_loop_detector_window = 3    # Fire intervention after N identical failing tool calls in a row (0 = disable)
 agent_loop_detector_strip_tools_on_second_fire = true  # On second consecutive fire, strip tool schemas for one turn to force a text response
+silent_success_detector_window = 5    # Fire intervention after N consecutive successful tool calls without a substantive text reply (0 = disable)
+silent_success_detector_strip_tools_on_second_fire = true  # On second consecutive fire, strip tool schemas for one turn to force a text response
 
 # ── Maps ─────────────────────────────────────────────────────────────────────
 

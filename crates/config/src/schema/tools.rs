@@ -47,6 +47,20 @@ pub struct ToolsConfig {
     /// in text. Default true.
     #[serde(default = "default_agent_loop_detector_strip_tools")]
     pub agent_loop_detector_strip_tools_on_second_fire: bool,
+    /// Window size for the silent-success detector. When this many
+    /// consecutive turns each run a successful tool call without producing
+    /// a substantive assistant text response, the runner injects a directive
+    /// intervention message asking the model to synthesize the gathered
+    /// information and reply in plain text. Set to 0 to disable. Default 5.
+    /// Larger than `agent_loop_detector_window` because a few silent tool
+    /// turns (search → read → read) are a legitimate research pattern.
+    #[serde(default = "default_silent_success_detector_window")]
+    pub silent_success_detector_window: usize,
+    /// When the silent-success detector fires a second time (stage 2), strip
+    /// the tool schema list for a single LLM turn so the model is forced to
+    /// respond in text. Default true.
+    #[serde(default = "default_silent_success_detector_strip_tools")]
+    pub silent_success_detector_strip_tools_on_second_fire: bool,
 }
 
 impl Default for ToolsConfig {
@@ -67,6 +81,9 @@ impl Default for ToolsConfig {
             agent_loop_detector_window: default_agent_loop_detector_window(),
             agent_loop_detector_strip_tools_on_second_fire: default_agent_loop_detector_strip_tools(
             ),
+            silent_success_detector_window: default_silent_success_detector_window(),
+            silent_success_detector_strip_tools_on_second_fire:
+                default_silent_success_detector_strip_tools(),
         }
     }
 }
@@ -210,6 +227,14 @@ fn default_agent_loop_detector_window() -> usize {
 }
 
 fn default_agent_loop_detector_strip_tools() -> bool {
+    true
+}
+
+fn default_silent_success_detector_window() -> usize {
+    5
+}
+
+fn default_silent_success_detector_strip_tools() -> bool {
     true
 }
 

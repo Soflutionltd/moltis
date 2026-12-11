@@ -743,6 +743,21 @@ pub(crate) async fn run_with_tools(
                         "seq": seq,
                     })
                 },
+                RunnerEvent::SilentSuccessInterventionFired { stage } => {
+                    serde_json::json!({
+                        "runId": run_id,
+                        "sessionKey": sk,
+                        "state": "notice",
+                        "title": "Silent success detected",
+                        "message": format!(
+                            "Detected several successful tool calls without a text reply. \
+                             Intervening (stage {}) to force a final answer.",
+                            stage
+                        ),
+                        "silentSuccessInterventionStage": stage,
+                        "seq": seq,
+                    })
+                },
             };
             broadcast(&state, "chat", payload, BroadcastOpts::default()).await;
         }

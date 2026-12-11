@@ -15,6 +15,7 @@ pub use {
 pub mod lazy_tools;
 pub mod provider_chain;
 pub mod response_sanitizer;
+pub mod silent_success_detector;
 pub mod silent_turn;
 pub mod skills;
 pub mod tool_arg_validator;

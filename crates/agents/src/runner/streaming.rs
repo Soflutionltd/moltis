@@ -31,7 +31,8 @@ use crate::{
 use super::{
     AUTO_CONTINUE_NUDGE, AgentRunError, AgentRunResult, MALFORMED_TOOL_RETRY_PROMPT, OnEvent,
     RunnerEvent, UsageAccumulator, apply_loop_detector_intervention,
-    channel_binding_from_tool_context, dispatch_after_llm_call_hook, empty_tool_name_retry_prompt,
+    apply_silent_success_intervention, channel_binding_from_tool_context,
+    dispatch_after_llm_call_hook, empty_tool_name_retry_prompt,
     explicit_shell_command_from_user_content, find_empty_tool_name_call, finish_agent_run,
     has_named_tool_call, is_substantive_answer_text, resolve_tool_lookup,
     retry::{
@@ -42,6 +43,7 @@ use super::{
     tool_result::sanitize_tool_result,
 };
 
+use crate::silent_success_detector::{SilentSuccessDetector, TurnFingerprint};
 use crate::tool_loop_detector::ToolLoopDetector;
 
 /// Streaming variant of the agent loop.
@@ -126,6 +128,10 @@ pub async fn run_agent_loop_streaming(
         config.tools.agent_loop_detector_window,
         config.tools.agent_loop_detector_strip_tools_on_second_fire,
     );
+    let mut silent_success_detector = SilentSuccessDetector::new(
+        config.tools.silent_success_detector_window,
+        config.tools.silent_success_detector_strip_tools_on_second_fire,
+    );
     let mut strip_tools_next_iter = false;
 
     loop {
@@ -153,6 +159,7 @@ pub async fn run_agent_loop_streaming(
         if strip_tools_next_iter {
             strip_tools_next_iter = false;
             loop_detector.clear_strip_tools();
+            silent_success_detector.clear_strip_tools();
         }
 
         super::enforce_tool_result_context_budget(
@@ -550,6 +557,12 @@ pub async fn run_agent_loop_streaming(
         // it as ThinkingText — it was already streamed as TextDelta and is
         // likely the actual answer (e.g. a search result table produced
         // before a `browser close` cleanup call).
+        //
+        // Capture whether this turn's text response is substantive BEFORE
+        // `accumulated_text` is potentially moved into the assistant message
+        // tuple below — the silent-success detector needs this boolean at
+        // end-of-batch where the original string is no longer available.
+        let had_substantive_text_this_turn = is_substantive_answer_text(&accumulated_text);
         let (text_for_msg, is_actual_reasoning) = if !accumulated_reasoning.is_empty() {
             (Some(accumulated_reasoning), true)
         } else if !accumulated_text.is_empty() {
@@ -571,6 +584,10 @@ pub async fn run_agent_loop_streaming(
 
         // Execute tool calls concurrently.
         total_tool_calls += tool_calls.len();
+
+        // Track whether at least one tool call in this iteration succeeded,
+        // for the silent-success detector.
+        let mut any_tool_call_succeeded = false;
 
         // Build futures for all tool calls (executed concurrently).
         //
@@ -752,6 +769,7 @@ pub async fn run_agent_loop_streaming(
             if success {
                 info!(tool = %tc.name, id = %tc.id, "tool execution succeeded");
                 trace!(tool = %tc.name, result = %result, "tool result");
+                any_tool_call_succeeded = true;
             } else if rejected {
                 warn!(
                     tool = %tc.name,
@@ -841,9 +859,33 @@ pub async fn run_agent_loop_streaming(
             messages.push(ChatMessage::tool(&tc.id, &tool_result_str));
         }
 
+        // Record this turn's outcome for the silent-success detector. In
+        // the streaming path the assistant text lives in `accumulated_text`
+        // (not in a `response.text` Option as in the non-streaming path).
+        // `accumulated_text` may have been moved into the assistant message
+        // above, so we rely on the boolean captured earlier in this loop.
+        if silent_success_detector.is_enabled() {
+            let fp = TurnFingerprint::new(
+                any_tool_call_succeeded,
+                had_substantive_text_this_turn,
+            );
+            let _ = silent_success_detector.record(fp);
+        }
+
         // Apply loop-detector intervention if one fired during this batch.
         apply_loop_detector_intervention(
             &mut loop_detector,
+            &mut messages,
+            &mut strip_tools_next_iter,
+            on_event,
+        );
+
+        // Apply silent-success intervention if one fired during this batch.
+        // Ordered after the loop-detector intervention so that a stage-2
+        // strip from either detector wins (they share the same
+        // `strip_tools_next_iter` flag).
+        apply_silent_success_intervention(
+            &mut silent_success_detector,
             &mut messages,
             &mut strip_tools_next_iter,
             on_event,
