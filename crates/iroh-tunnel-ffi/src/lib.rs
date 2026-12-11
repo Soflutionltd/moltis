@@ -122,17 +122,21 @@ pub extern "C" fn moltis_tunnel_servers() -> *mut c_char {
 }
 
 /// Starts forwarding a loopback port to a paired gateway; returns the port.
+/// `preferred_port` is tried first (0 for any free port).
 ///
 /// # Safety
 /// `server_id` must be a valid NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn moltis_tunnel_forward(server_id: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn moltis_tunnel_forward(
+    server_id: *const c_char,
+    preferred_port: u16,
+) -> *mut c_char {
     // SAFETY: forwarded caller guarantee.
     let id = unsafe { arg(server_id, "server_id") };
     answer(id.and_then(|id| {
         let client = client()?;
         let port = runtime()?
-            .block_on(client.forward(&id))
+            .block_on(client.forward(&id, Some(preferred_port)))
             .map_err(|err| err.to_string())?;
         Ok(json!({ "port": port }))
     }))

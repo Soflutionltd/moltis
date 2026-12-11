@@ -29,6 +29,7 @@ use crate::{
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const STREAM_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A gateway this device is paired with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,8 +128,14 @@ impl Client {
     }
 
     /// Starts forwarding a loopback TCP port to a paired gateway and returns
-    /// the port. Calling it again for the same gateway returns the same port.
-    pub async fn forward(self: &Arc<Self>, server_id: &str) -> Result<u16> {
+    /// the port. `preferred_port` is tried first so a saved app URL stays
+    /// valid across launches; another free port is used if it is taken.
+    /// Calling it again for the same gateway returns the same port.
+    pub async fn forward(
+        self: &Arc<Self>,
+        server_id: &str,
+        preferred_port: Option<u16>,
+    ) -> Result<u16> {
         let mut forwards = self.forwards.lock().await;
         if let Some(port) = forwards.get(server_id) {
             return Ok(*port);
@@ -141,9 +148,7 @@ impl Client {
                 .map_err(|_| Error::BadPairing("invalid gateway id".into()))?,
             &server.addrs,
         );
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .map_err(|err| Error::Network(format!("loopback port: {err}")))?;
+        let listener = bind_loopback(preferred_port).await?;
         let port = listener
             .local_addr()
             .map_err(|err| Error::Network(err.to_string()))?
@@ -153,9 +158,22 @@ impl Client {
         let client = Arc::clone(self);
         tokio::spawn(async move {
             let session = Arc::new(Mutex::new(None::<Connection>));
+            let mut listener = listener;
             loop {
-                let Ok((tcp, _)) = listener.accept().await else {
-                    continue;
+                let tcp = match listener.accept().await {
+                    Ok((tcp, _)) => tcp,
+                    Err(err) => {
+                        // iOS may reclaim listening sockets while the app is
+                        // suspended: bind the same port again.
+                        warn!(%err, port, "loopback listener failed, rebinding");
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        if let Ok(fresh) = bind_loopback(Some(port)).await
+                            && fresh.local_addr().is_ok_and(|local| local.port() == port)
+                        {
+                            listener = fresh;
+                        }
+                        continue;
+                    },
                 };
                 let client = Arc::clone(&client);
                 let session = Arc::clone(&session);
@@ -182,7 +200,7 @@ impl Client {
     ) -> Result<(SendStream, RecvStream)> {
         let mut guard = session.lock().await;
         if let Some(conn) = guard.as_ref().filter(|conn| conn.close_reason().is_none())
-            && let Ok(streams) = conn.open_bi().await
+            && let Ok(Ok(streams)) = tokio::time::timeout(STREAM_TIMEOUT, conn.open_bi()).await
         {
             return Ok(streams);
         }
@@ -198,6 +216,17 @@ impl Client {
             .map_err(|_| Error::Network("the gateway did not answer in time".into()))?
             .map_err(net)
     }
+}
+
+async fn bind_loopback(preferred_port: Option<u16>) -> Result<TcpListener> {
+    if let Some(port) = preferred_port.filter(|port| *port != 0)
+        && let Ok(listener) = TcpListener::bind(("127.0.0.1", port)).await
+    {
+        return Ok(listener);
+    }
+    TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .map_err(|err| Error::Network(format!("loopback port: {err}")))
 }
 
 async fn close_quietly(mut tcp: TcpStream) {
@@ -255,7 +284,7 @@ mod tests {
         let server = client.pair(&code, "Test phone").await?;
         assert_eq!(files.devices_list()?.len(), 1);
 
-        let port = client.forward(&server.id).await?;
+        let port = client.forward(&server.id, None).await?;
         let mut tcp = TcpStream::connect(("127.0.0.1", port)).await.map_err(net)?;
         tcp.write_all(b"hello tunnel").await.map_err(net)?;
         let mut buf = [0u8; 12];
