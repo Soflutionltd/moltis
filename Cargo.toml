@@ -31,6 +31,8 @@ default-members = [
   "crates/hermes-import",
   "crates/home-assistant",
   "crates/httpd",
+  "crates/iroh-tunnel",
+  "crates/iroh-tunnel-ffi",
   "crates/import-core",
   "crates/matrix",
   "crates/mcp",
@@ -109,6 +111,8 @@ members = [
   "crates/hermes-import",
   "crates/home-assistant",
   "crates/httpd",
+  "crates/iroh-tunnel",
+  "crates/iroh-tunnel-ffi",
   "crates/import-core",
   "crates/matrix",
   "crates/mcp",
@@ -304,6 +308,9 @@ whatsapp-rust-tokio-transport  = "0.6"
 whatsapp-rust-ureq-http-client = "0.6"
 # QR code rendering
 qrcode = "0.14"
+
+# Peer-to-peer tunnel (mobile apps)
+iroh = "1"
 # TLS / certificate generation
 axum-server              = { features = ["tls-rustls"], version = "0.7" }
 rcgen                    = "0.13"
@@ -443,6 +450,7 @@ moltis-memory             = { path = "crates/memory" }
 moltis-memory-zvec        = { path = "crates/memory-zvec" }
 moltis-metrics            = { path = "crates/metrics" }
 moltis-msteams            = { path = "crates/msteams" }
+moltis-iroh-tunnel        = { path = "crates/iroh-tunnel" }
 moltis-netbird            = { path = "crates/netbird" }
 moltis-network-filter     = { default-features = false, path = "crates/network-filter" }
 moltis-node-host          = { path = "crates/node-host" }

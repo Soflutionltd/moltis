@@ -1,0 +1,16 @@
+[package]
+description            = "C ABI of the Moltis iroh tunnel for the mobile apps"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moltis-iroh-tunnel-ffi"
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+moltis-iroh-tunnel = { workspace = true }
+serde_json         = { workspace = true }
+tokio              = { workspace = true }

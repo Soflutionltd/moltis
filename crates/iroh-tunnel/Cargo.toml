@@ -1,0 +1,33 @@
+[package]
+description            = "Peer-to-peer iroh tunnel between Moltis and its mobile apps"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moltis-iroh-tunnel"
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[[bin]]
+name = "moltis-tunnel"
+path = "src/bin/moltis-tunnel.rs"
+
+[dependencies]
+anyhow             = { workspace = true }
+base64             = { workspace = true }
+clap               = { workspace = true }
+hex                = { workspace = true }
+iroh               = { workspace = true }
+qrcode             = { workspace = true }
+rustls-pemfile     = { workspace = true }
+serde              = { features = ["derive"], workspace = true }
+serde_json         = { workspace = true }
+thiserror          = { workspace = true }
+tokio              = { workspace = true }
+tracing            = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true
