@@ -115,6 +115,9 @@ pub struct PairAnswer {
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Gateway API key issued to the new device, so it needs no password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_key: Option<String>,
 }
 
 #[cfg(test)]

@@ -39,8 +39,9 @@ actor TunnelManager {
         return base.appendingPathComponent("tunnel", isDirectory: true)
     }
 
-    /// Pairs with the gateway whose QR code was scanned.
-    func pair(code: String, deviceName: String) throws -> TunnelServer {
+    /// Pairs with the gateway whose QR code was scanned. Returns the API key
+    /// the gateway issued to this device, when it issues one.
+    func pair(code: String, deviceName: String) throws -> (server: TunnelServer, accessKey: String?) {
         try start()
         let reply = try Self.call { moltis_tunnel_pair(code, deviceName) }
         guard let server = reply["server"],
@@ -49,7 +50,7 @@ actor TunnelManager {
             throw TunnelError.failed("The gateway sent an unreadable pairing answer.")
         }
         TunnelTrust.shared.register(server: decoded)
-        return decoded
+        return (decoded, reply["access_key"] as? String)
     }
 
     /// Starts (or reuses) the loopback port of a paired gateway.

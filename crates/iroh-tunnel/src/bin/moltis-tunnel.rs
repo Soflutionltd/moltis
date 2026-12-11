@@ -8,7 +8,7 @@ use std::{net::SocketAddr, path::PathBuf, time::Duration};
 use {
     anyhow::{Context, Result, bail},
     clap::{Parser, Subcommand},
-    moltis_iroh_tunnel::server::{DEFAULT_PAIRING_TTL, ServerFiles, serve},
+    moltis_iroh_tunnel::server::{DEFAULT_PAIRING_TTL, KeyIssuer, ServerFiles, serve},
     qrcode::{QrCode, render::svg},
 };
 
@@ -32,6 +32,10 @@ enum Command {
         /// Local gateway address, for example 127.0.0.1:57791.
         #[arg(long)]
         target: SocketAddr,
+        /// Moltis executable used to give each new device its own API key,
+        /// so the phone needs no password. Without it, the phone logs in.
+        #[arg(long)]
+        moltis_bin: Option<PathBuf>,
     },
     /// Create a one-time pairing code and print it as a QR code.
     Pair {
@@ -84,7 +88,14 @@ async fn main() -> Result<()> {
     });
 
     match cli.command {
-        Command::Serve { target } => serve(files, target).await?,
+        Command::Serve { target, moltis_bin } => {
+            serve(
+                files,
+                target,
+                moltis_bin.map(|moltis_bin| KeyIssuer { moltis_bin }),
+            )
+            .await?
+        },
         Command::Pair {
             name,
             ca,

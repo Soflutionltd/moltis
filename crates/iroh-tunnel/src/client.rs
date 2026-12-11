@@ -43,6 +43,13 @@ pub struct SavedServer {
 }
 
 /// Device-side tunnel. One per app process.
+/// Result of a successful pairing.
+#[derive(Debug, Clone)]
+pub struct Paired {
+    pub server: SavedServer,
+    pub access_key: Option<String>,
+}
+
 pub struct Client {
     endpoint: Endpoint,
     servers_path: PathBuf,
@@ -83,7 +90,10 @@ impl Client {
     }
 
     /// Pairs with the gateway described by a scanned pairing code.
-    pub async fn pair(&self, code: &str, device_name: &str) -> Result<SavedServer> {
+    /// Pairs with a gateway and returns it, with the API key the gateway
+    /// issued for this device if it issues one. The key is never written to
+    /// disk here: the app keeps it in its own secure storage.
+    pub async fn pair(&self, code: &str, device_name: &str) -> Result<Paired> {
         let payload = PairingPayload::parse(code)?;
         let addr = endpoint_addr(payload.endpoint_id()?, &payload.addrs);
         let conn = self.connect(addr, PAIR_ALPN).await?;
@@ -124,7 +134,10 @@ impl Client {
         servers.retain(|server| server.id != saved.id);
         servers.push(saved.clone());
         store::write_json(&self.servers_path, &servers, "paired gateways")?;
-        Ok(saved)
+        Ok(Paired {
+            server: saved,
+            access_key: answer.access_key,
+        })
     }
 
     /// Starts forwarding a loopback TCP port to a paired gateway and returns
@@ -274,15 +287,17 @@ mod tests {
         let device_dir = temp()?;
         let target = echo_server().await?;
         let files = ServerFiles::new(gateway_dir.path());
-        tokio::spawn(serve(files.clone(), target));
+        tokio::spawn(serve(files.clone(), target, None));
         tokio::time::sleep(Duration::from_secs(3)).await;
 
         let code = files
             .create_pairing("Gateway", "http", None, DEFAULT_PAIRING_TTL)?
             .to_json()?;
         let client = Client::start(device_dir.path()).await?;
-        let server = client.pair(&code, "Test phone").await?;
+        let paired = client.pair(&code, "Test phone").await?;
         assert_eq!(files.devices_list()?.len(), 1);
+        assert!(paired.access_key.is_none());
+        let server = paired.server;
 
         let port = client.forward(&server.id, None).await?;
         let mut tcp = TcpStream::connect(("127.0.0.1", port)).await.map_err(net)?;

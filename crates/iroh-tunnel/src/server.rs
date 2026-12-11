@@ -155,8 +155,56 @@ impl ServerFiles {
     }
 }
 
+/// Issues a Moltis API key to each newly paired device by running
+/// `moltis auth create-api-key`.
+#[derive(Debug, Clone)]
+pub struct KeyIssuer {
+    pub moltis_bin: PathBuf,
+}
+
+impl KeyIssuer {
+    async fn issue(&self, device_name: &str) -> Result<String> {
+        let output = tokio::process::Command::new(&self.moltis_bin)
+            .args([
+                "auth",
+                "create-api-key",
+                "--label",
+                &format!("{device_name} (iroh tunnel)"),
+                "--scopes",
+                "operator.read,operator.write",
+            ])
+            .output()
+            .await
+            .map_err(|err| Error::Network(format!("could not run moltis: {err}")))?;
+        if !output.status.success() {
+            return Err(Error::Network(format!(
+                "moltis could not create an API key: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        parse_issued_key(&String::from_utf8_lossy(&output.stdout))
+            .ok_or_else(|| Error::Network("moltis printed no API key".into()))
+    }
+}
+
+/// Reads the key from the output of `moltis auth create-api-key`: it is the
+/// first non-empty line after the "Key (save this now" heading.
+fn parse_issued_key(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .skip_while(|line| !line.trim_start().starts_with("Key (save this now"))
+        .skip(1)
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
+}
+
 /// Runs the gateway side until the process stops.
-pub async fn serve(files: ServerFiles, target: SocketAddr) -> Result<()> {
+pub async fn serve(
+    files: ServerFiles,
+    target: SocketAddr,
+    issuer: Option<KeyIssuer>,
+) -> Result<()> {
     let endpoint =
         bind_endpoint(&files.key(), vec![TUNNEL_ALPN.to_vec(), PAIR_ALPN.to_vec()]).await?;
     info!(id = %endpoint.id(), %target, "iroh tunnel listening");
@@ -180,6 +228,7 @@ pub async fn serve(files: ServerFiles, target: SocketAddr) -> Result<()> {
 
     while let Some(incoming) = endpoint.accept().await {
         let files = files.clone();
+        let issuer = issuer.clone();
         tokio::spawn(async move {
             let conn = match incoming.await {
                 Ok(conn) => conn,
@@ -190,7 +239,7 @@ pub async fn serve(files: ServerFiles, target: SocketAddr) -> Result<()> {
             };
             let alpn = conn.alpn().to_vec();
             if alpn == PAIR_ALPN {
-                handle_pairing(&files, conn).await;
+                handle_pairing(&files, issuer.as_ref(), conn).await;
             } else if alpn == TUNNEL_ALPN {
                 handle_tunnel(&files, conn, target).await;
             }
@@ -199,14 +248,15 @@ pub async fn serve(files: ServerFiles, target: SocketAddr) -> Result<()> {
     Ok(())
 }
 
-async fn handle_pairing(files: &ServerFiles, conn: Connection) {
+async fn handle_pairing(files: &ServerFiles, issuer: Option<&KeyIssuer>, conn: Connection) {
     let device_id = conn.remote_id().to_string();
-    let answer = match pair_exchange(files, &conn, &device_id).await {
-        Ok(()) => {
-            info!(%device_id, "device paired");
+    let answer = match pair_exchange(files, issuer, &conn, &device_id).await {
+        Ok(access_key) => {
+            info!(%device_id, with_key = access_key.is_some(), "device paired");
             PairAnswer {
                 ok: true,
                 error: None,
+                access_key,
             }
         },
         Err(err) => {
@@ -214,6 +264,7 @@ async fn handle_pairing(files: &ServerFiles, conn: Connection) {
             PairAnswer {
                 ok: false,
                 error: Some(err.to_string()),
+                access_key: None,
             }
         },
     };
@@ -226,14 +277,23 @@ async fn handle_pairing(files: &ServerFiles, conn: Connection) {
     }
 }
 
-async fn pair_exchange(files: &ServerFiles, conn: &Connection, device_id: &str) -> Result<()> {
+async fn pair_exchange(
+    files: &ServerFiles,
+    issuer: Option<&KeyIssuer>,
+    conn: &Connection,
+    device_id: &str,
+) -> Result<Option<String>> {
     let mut recv = conn.accept_uni().await.map_err(net)?;
     let bytes = recv.read_to_end(MAX_PAIR_MESSAGE).await.map_err(net)?;
     let request: PairRequest = serde_json::from_slice(&bytes).map_err(|source| Error::Json {
         what: "pairing request",
         source,
     })?;
-    files.redeem(&request.token, device_id, &request.device_name)
+    files.redeem(&request.token, device_id, &request.device_name)?;
+    match issuer {
+        Some(issuer) => Ok(Some(issuer.issue(&request.device_name).await?)),
+        None => Ok(None),
+    }
 }
 
 async fn handle_tunnel(files: &ServerFiles, conn: Connection, target: SocketAddr) {
@@ -348,5 +408,12 @@ mod tests {
     fn names_are_cleaned() {
         assert_eq!(sanitize_name("  iPhone\n "), "iPhone");
         assert_eq!(sanitize_name(""), "Device");
+    }
+
+    #[test]
+    fn issued_key_is_parsed() {
+        let stdout = "API key created successfully!\n\n  ID:     4\n\nKey (save this now, it won't be shown again):\n\n  mk_abc123\n\n";
+        assert_eq!(parse_issued_key(stdout).as_deref(), Some("mk_abc123"));
+        assert_eq!(parse_issued_key("nothing"), None);
     }
 }

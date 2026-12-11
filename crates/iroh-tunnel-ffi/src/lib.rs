@@ -105,10 +105,10 @@ pub unsafe extern "C" fn moltis_tunnel_pair(
         unsafe { arg(code, "code").and_then(|code| Ok((code, arg(device_name, "device_name")?))) };
     answer(inputs.and_then(|(code, name)| {
         let client = client()?;
-        let server = runtime()?
+        let paired = runtime()?
             .block_on(client.pair(&code, &name))
             .map_err(|err| err.to_string())?;
-        Ok(json!({ "server": server }))
+        Ok(json!({ "server": paired.server, "access_key": paired.access_key }))
     }))
 }
 

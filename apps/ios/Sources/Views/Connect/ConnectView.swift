@@ -53,7 +53,7 @@ struct ConnectView: View {
                 } header: {
                     Text("Connect from anywhere")
                 } footer: {
-                    Text("On the Moltis machine, run moltis-tunnel pair and scan the code. No VPN or open port is needed.")
+                    Text("Scan the pairing code shown by your Moltis machine. No VPN, open port or password is needed.")
                 }
 
                 // Saved servers
@@ -300,15 +300,23 @@ struct ConnectView: View {
         isPairing = true
         defer { isPairing = false }
         do {
-            let tunnel = try await TunnelManager.shared.pair(
+            let paired = try await TunnelManager.shared.pair(
                 code: code,
                 deviceName: UIDevice.current.name
             )
+            let tunnel = paired.server
             let port = try await TunnelManager.shared.forward(serverID: tunnel.id, preferredPort: nil)
             authManager.pendingTunnelId = tunnel.id
             serverURL = "\(tunnel.scheme)://127.0.0.1:\(port)"
-            authMode = .check
-            await checkServer()
+            if let accessKey = paired.accessKey {
+                // The gateway issued this device its own key: no password.
+                apiKey = accessKey
+                await connectWithApiKey()
+                apiKey = ""
+            } else {
+                authMode = .check
+                await checkServer()
+            }
         } catch {
             showError(message: error.localizedDescription)
         }
