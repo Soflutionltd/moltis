@@ -64,6 +64,24 @@ final class ConnectionStore: ObservableObject {
 
     // MARK: - Connect
 
+    /// Restarts the tunnel's loopback forward when the app comes back to the
+    /// foreground: iOS can kill its listening socket while the app sleeps.
+    func reviveTunnel(authManager: AuthManager) async {
+        guard let server = authManager.activeServer,
+              let tunnelId = server.tunnelId else { return }
+        do {
+            let port = try await TunnelManager.shared.forward(
+                serverID: tunnelId,
+                preferredPort: server.url.port
+            )
+            if port != server.url.port {
+                await connect(to: server, authManager: authManager)
+            }
+        } catch {
+            logger.error("Tunnel revive failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
     func connect(to requestedServer: ServerConnection, authManager: AuthManager) async {
         state = .connecting
         var server = requestedServer

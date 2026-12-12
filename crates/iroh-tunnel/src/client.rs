@@ -17,6 +17,7 @@ use {
         io::AsyncWriteExt,
         net::{TcpListener, TcpStream},
         sync::Mutex,
+        task::AbortHandle,
     },
     tracing::warn,
 };
@@ -30,6 +31,7 @@ use crate::{
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const STREAM_TIMEOUT: Duration = Duration::from_secs(5);
+const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// A gateway this device is paired with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,7 +55,13 @@ pub struct Paired {
 pub struct Client {
     endpoint: Endpoint,
     servers_path: PathBuf,
-    forwards: Mutex<HashMap<String, u16>>,
+    forwards: Mutex<HashMap<String, Forward>>,
+}
+
+/// A running loopback forward and the task that accepts on it.
+struct Forward {
+    port: u16,
+    task: AbortHandle,
 }
 
 impl Client {
@@ -143,15 +151,25 @@ impl Client {
     /// Starts forwarding a loopback TCP port to a paired gateway and returns
     /// the port. `preferred_port` is tried first so a saved app URL stays
     /// valid across launches; another free port is used if it is taken.
-    /// Calling it again for the same gateway returns the same port.
+    /// Calling it again for the same gateway returns the same port while its
+    /// listener still accepts; iOS can silently kill a suspended app's
+    /// listening socket, so a dead forward is replaced on the same port.
     pub async fn forward(
         self: &Arc<Self>,
         server_id: &str,
         preferred_port: Option<u16>,
     ) -> Result<u16> {
         let mut forwards = self.forwards.lock().await;
-        if let Some(port) = forwards.get(server_id) {
-            return Ok(*port);
+        let mut preferred_port = preferred_port;
+        if let Some(existing) = forwards.remove(server_id) {
+            if loopback_accepts(existing.port).await {
+                let port = existing.port;
+                forwards.insert(server_id.into(), existing);
+                return Ok(port);
+            }
+            warn!(port = existing.port, "loopback forward is dead, restarting it");
+            existing.task.abort();
+            preferred_port = Some(existing.port);
         }
         let server = self.server(server_id)?;
         let addr = endpoint_addr(
@@ -166,10 +184,8 @@ impl Client {
             .local_addr()
             .map_err(|err| Error::Network(err.to_string()))?
             .port();
-        forwards.insert(server_id.into(), port);
-
         let client = Arc::clone(self);
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let session = Arc::new(Mutex::new(None::<Connection>));
             let mut listener = listener;
             loop {
@@ -201,6 +217,10 @@ impl Client {
                     }
                 });
             }
+        });
+        forwards.insert(server_id.into(), Forward {
+            port,
+            task: task.abort_handle(),
         });
         Ok(port)
     }
@@ -242,6 +262,14 @@ async fn bind_loopback(preferred_port: Option<u16>) -> Result<TcpListener> {
         .map_err(|err| Error::Network(format!("loopback port: {err}")))
 }
 
+/// Whether something still accepts connections on a loopback port.
+async fn loopback_accepts(port: u16) -> bool {
+    matches!(
+        tokio::time::timeout(PROBE_TIMEOUT, TcpStream::connect(("127.0.0.1", port))).await,
+        Ok(Ok(_))
+    )
+}
+
 async fn close_quietly(mut tcp: TcpStream) {
     let _ = tcp.shutdown().await;
 }
@@ -251,6 +279,16 @@ mod tests {
     use std::net::SocketAddr;
 
     use tokio::io::AsyncReadExt;
+
+    #[tokio::test]
+    async fn loopback_probe_tracks_listener() -> std::io::Result<()> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let port = listener.local_addr()?.port();
+        assert!(loopback_accepts(port).await);
+        drop(listener);
+        assert!(!loopback_accepts(port).await);
+        Ok(())
+    }
 
     use {
         super::*,

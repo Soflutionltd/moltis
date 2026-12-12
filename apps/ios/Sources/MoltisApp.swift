@@ -33,6 +33,9 @@ struct MoltisApp: App {
             }
             .onChange(of: scenePhase) { _, newPhase in
                 locationSharingStore.setAppIsActive(newPhase == .active)
+                if newPhase == .active {
+                    Task { await connectionStore.reviveTunnel(authManager: authManager) }
+                }
             }
             .onChange(of: connectionStore.state) { _, _ in
                 locationSharingStore.handleConnectionStateChange()
