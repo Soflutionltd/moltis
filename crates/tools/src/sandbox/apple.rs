@@ -925,7 +925,7 @@ impl Sandbox for AppleContainerSandbox {
                 tz,
                 &volumes,
                 &self.config.resource_limits,
-                self.config.network,
+                self.config.network.clone(),
             )
             .await
             {
