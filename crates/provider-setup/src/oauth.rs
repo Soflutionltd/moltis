@@ -42,6 +42,9 @@ pub(crate) fn normalize_loaded_redirect_uri(config: &mut moltis_oauth::OAuthConf
 // ── Codex CLI auth helpers ─────────────────────────────────────────────────
 
 pub(crate) fn codex_cli_auth_path() -> Option<PathBuf> {
+    if moltis_oauth::storage::nexa_chatgpt_keychain() {
+        return None;
+    }
     let home = std::env::var("HOME").ok()?;
     Some(PathBuf::from(home).join(".codex").join("auth.json"))
 }

@@ -4,24 +4,64 @@ use tracing::{debug, info, warn};
 
 use crate::{Result, config_dir::moltis_config_dir, types::OAuthTokens};
 
-/// File-based token storage at `~/.config/moltis/oauth_tokens.json`.
+#[cfg(target_os = "macos")]
+const NEXA_SERVICE: &str = "com.soflution.nexa.oauth";
+const CHATGPT: &str = "openai-codex";
+
+/// Nexa opts in for its own gateway only. Other profiles and explicit file
+/// stores must not inherit the signed-in user's ChatGPT account.
+pub fn nexa_chatgpt_keychain() -> bool {
+    cfg!(target_os = "macos")
+        && std::env::var("NEXA_CHATGPT_KEYCHAIN").as_deref() == Ok("1")
+        && moltis_config::user_global_config_dir().as_ref() == Some(&moltis_config_dir())
+}
+
+/// File-backed credentials, with an isolated macOS Keychain account for Nexa.
 #[derive(Debug, Clone)]
 pub struct TokenStore {
     path: PathBuf,
+    keychain: bool,
 }
 
 impl TokenStore {
     pub fn new() -> Self {
         let path = moltis_config_dir().join("oauth_tokens.json");
-        Self { path }
+        Self {
+            path,
+            keychain: nexa_chatgpt_keychain(),
+        }
     }
 
     /// Create a token store at a specific path (useful for testing).
     pub fn with_path(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            keychain: false,
+        }
+    }
+
+    fn uses_keychain(&self, provider: &str) -> bool {
+        self.keychain && provider == CHATGPT
     }
 
     pub fn load(&self, provider: &str) -> Option<OAuthTokens> {
+        #[cfg(target_os = "macos")]
+        if self.uses_keychain(provider) {
+            let bytes =
+                match security_framework::passwords::get_generic_password(NEXA_SERVICE, provider) {
+                    Ok(data) => data,
+                    Err(error) if error.code() == -25300 => return None,
+                    Err(error) => {
+                        warn!(code = error.code(), "could not read Nexa Keychain item");
+                        return None;
+                    },
+                };
+            return serde_json::from_slice(&bytes)
+                .map_err(|_| {
+                    warn!("invalid Nexa Keychain item");
+                })
+                .ok();
+        }
         let path = self.path.display().to_string();
         let data = match std::fs::read_to_string(&self.path) {
             Ok(d) => d,
@@ -66,6 +106,15 @@ impl TokenStore {
     }
 
     pub fn save(&self, provider: &str, tokens: &OAuthTokens) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        if self.uses_keychain(provider) {
+            return security_framework::passwords::set_generic_password(
+                NEXA_SERVICE,
+                provider,
+                &serde_json::to_vec(tokens)?,
+            )
+            .map_err(|error| crate::Error::external("could not save Nexa Keychain item", error));
+        }
         let path = self.path.display().to_string();
         info!(path = %path, provider, "saving OAuth tokens");
 
@@ -95,6 +144,20 @@ impl TokenStore {
     }
 
     pub fn delete(&self, provider: &str) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        if self.uses_keychain(provider) {
+            return match security_framework::passwords::delete_generic_password(
+                NEXA_SERVICE,
+                provider,
+            ) {
+                Ok(()) => Ok(()),
+                Err(error) if error.code() == -25300 => Ok(()),
+                Err(error) => Err(crate::Error::external(
+                    "could not remove Nexa Keychain item",
+                    error,
+                )),
+            };
+        }
         let path = self.path.display().to_string();
         info!(path = %path, provider, "deleting OAuth tokens");
 
@@ -112,16 +175,39 @@ impl TokenStore {
     }
 
     pub fn list(&self) -> Vec<String> {
-        std::fs::read_to_string(&self.path)
+        let mut names: Vec<String> = std::fs::read_to_string(&self.path)
             .ok()
             .and_then(|d| serde_json::from_str::<HashMap<String, OAuthTokens>>(&d).ok())
-            .map(|m| m.into_keys().collect())
-            .unwrap_or_default()
+            .map(|m| {
+                m.into_keys()
+                    .filter(|name| !self.uses_keychain(name))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if self.uses_keychain(CHATGPT) && self.load(CHATGPT).is_some() {
+            names.push(CHATGPT.to_string());
+        }
+        names
     }
 }
 
 impl Default for TokenStore {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nexa_does_not_redirect_other_profiles_or_providers() {
+        let mut store = TokenStore::with_path(PathBuf::from("isolated.json"));
+        assert!(!store.uses_keychain(CHATGPT));
+        store.keychain = true;
+        assert!(store.uses_keychain(CHATGPT));
+        assert!(!store.uses_keychain("github-copilot"));
+        assert!(!store.uses_keychain("openai"));
     }
 }

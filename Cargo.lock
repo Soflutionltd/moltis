@@ -8905,6 +8905,7 @@ dependencies = [
  "rand 0.10.4",
  "reqwest 0.13.2",
  "secrecy 0.8.0",
+ "security-framework 3.7.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",

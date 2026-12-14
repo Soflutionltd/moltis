@@ -62,6 +62,9 @@ pub(super) fn parse_codex_cli_tokens(data: &str) -> Option<moltis_oauth::OAuthTo
 
 /// Try to load tokens from the Codex CLI file at `~/.codex/auth.json`.
 pub(super) fn load_codex_cli_tokens() -> Option<moltis_oauth::OAuthTokens> {
+    if moltis_oauth::storage::nexa_chatgpt_keychain() {
+        return None;
+    }
     let home = std::env::var("HOME").ok()?;
     let path = std::path::PathBuf::from(home)
         .join(".codex")
