@@ -189,11 +189,30 @@ actor MoltisWSClient {
         let data = try JSONEncoder().encode(payload)
         let message = URLSessionWebSocketTask.Message.string(String(data: data, encoding: .utf8) ?? "")
 
-        try await webSocketTask.send(message)
-
-        let response = try await withCheckedThrowingContinuation { continuation in
-            pendingRequests[requestId] = continuation
-            pendingRequestMethods[requestId] = method
+        // Register before sending. A fast local reply can arrive during send().
+        let timeout = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(method == "connect" ? 10 : 60))
+                await self?.failRequest(requestId, error: URLError(.timedOut))
+            } catch { return }
+        }
+        defer { timeout.cancel() }
+        let response: RPCResponse = try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                pendingRequests[requestId] = continuation
+                pendingRequestMethods[requestId] = method
+                Task {
+                    guard pendingRequests[requestId] != nil else { return }
+                    do {
+                        try await webSocketTask.send(message)
+                    } catch {
+                        failRequest(requestId, error: error)
+                    }
+                }
+            }
+        } onCancel: {
+            Task { await self.failRequest(requestId, error: CancellationError()) }
         }
 
         if response.ok == false || response.error != nil {
@@ -203,6 +222,11 @@ actor MoltisWSClient {
         }
 
         return response
+    }
+
+    private func failRequest(_ id: String, error: Error) {
+        pendingRequestMethods.removeValue(forKey: id)
+        pendingRequests.removeValue(forKey: id)?.resume(throwing: error)
     }
 
     // MARK: - Receive loop
@@ -224,7 +248,10 @@ actor MoltisWSClient {
                     break
                 }
             } catch {
-                if !Task.isCancelled {
+                if !Task.isCancelled, self.webSocketTask === webSocketTask {
+                    for id in Array(pendingRequests.keys) {
+                        failRequest(id, error: error)
+                    }
                     logger.warning("WebSocket receive error: \(self.connectionErrorDetails(error), privacy: .public)")
                     if shouldReconnect {
                         scheduleReconnect()
@@ -255,7 +282,7 @@ actor MoltisWSClient {
                         let code = frame.error?.code ?? "unknown"
                         let message = frame.error?.message ?? "Unknown RPC error"
                         logger.error(
-                            "RPC <- error method=\(method, privacy: .public) code=\(code, privacy: .public) message=\(message, privacy: .public)"
+                            "RPC <- error method=\(method, privacy: .public) code=\(code, privacy: .public) message=\(message, privacy: .private)"
                         )
                     } else {
                         logger.debug("RPC <- ok \(method, privacy: .public)")
@@ -293,12 +320,7 @@ actor MoltisWSClient {
                 break
             }
         } catch {
-            let preview = text.prefix(300)
-            if let decodingError = error as? DecodingError {
-                logger.warning("Failed to decode message: \(decodingError) raw=\(preview, privacy: .public)")
-            } else {
-                logger.warning("Failed to decode message: \(error.localizedDescription) raw=\(preview, privacy: .public)")
-            }
+            logger.warning("Failed to decode a WebSocket frame")
         }
     }
 

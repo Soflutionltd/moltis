@@ -26,7 +26,8 @@ final class ChatStore: ObservableObject {
 
     func sendMessage() async {
         let text = draftMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, let connectionStore, connectionStore.state.isConnected else { return }
+        let wsClient = connectionStore.wsClient
 
         draftMessage = ""
         pendingUserMessageEcho = (sessionKey: currentSessionKey, text: text)
@@ -36,11 +37,10 @@ final class ChatStore: ObservableObject {
         messages.append(userMessage)
 
         // Start Live Activity
-        let agentName = connectionStore?.agentName ?? "Nexa"
+        let agentName = connectionStore.agentName ?? "Nexa"
         liveActivityManager.startActivity(agentName: agentName, userMessage: text)
 
         // Send via WebSocket
-        guard let wsClient = connectionStore?.wsClient else { return }
 
         do {
             let params: [String: AnyCodable] = [
