@@ -255,6 +255,9 @@ const WRITE_METHODS: &[&str] = &[
     "cron.update",
     "cron.remove",
     "cron.run",
+    "mcp.remote.add",
+    "mcp.remote.complete",
+    "mcp.remote.remove",
     "webhooks.get",
     "webhooks.create",
     "webhooks.update",
@@ -763,6 +766,20 @@ mod tests {
     #[test]
     fn cron_write_methods_require_write() {
         for method in &["cron.add", "cron.update", "cron.remove", "cron.run"] {
+            assert!(
+                authorize_method(method, "operator", &scopes(&["operator.write"])).is_none(),
+                "write scope should authorize {method}"
+            );
+            assert_error_code(
+                authorize_method(method, "operator", &scopes(&["operator.read"])),
+                "UNAUTHORIZED",
+            );
+        }
+    }
+
+    #[test]
+    fn online_tool_methods_require_write() {
+        for method in &["mcp.remote.add", "mcp.remote.complete", "mcp.remote.remove"] {
             assert!(
                 authorize_method(method, "operator", &scopes(&["operator.write"])).is_none(),
                 "write scope should authorize {method}"

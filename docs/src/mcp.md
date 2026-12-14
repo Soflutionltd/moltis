@@ -293,6 +293,22 @@ scopes = ["mcp:read", "mcp:write"]
 
 If your session expires or tokens are revoked, Moltis automatically re-authenticates on the next `401` response. You can also trigger re-authentication manually via the `mcp.reauth` RPC method.
 
+### Connecting Online Servers from Apps
+
+Managing MCP servers needs the `operator.admin` scope, because a local server
+runs a command on the host. Apps holding only `operator.write` (such as the
+desktop and phone apps) can still connect **online** servers through three
+narrow methods:
+
+| Method | Params | Effect |
+|--------|--------|--------|
+| `mcp.remote.add` | `name`, `url`, optional `redirectUri` | Adds a `streamable-http` server. The URL must be `https` on a public address (private, loopback and link-local addresses are refused), without credentials. Commands, arguments, environment and headers are never accepted. If the server asks for OAuth, the answer carries `oauthPending: true` and an `authUrl` to open. |
+| `mcp.remote.complete` | `state`, `code` | Finishes the OAuth sign-in with the values the browser brought back to `redirectUri`. |
+| `mcp.remote.remove` | `name` | Removes a server, only if it is an online (`sse` or `streamable-http`) one. |
+
+`redirectUri` must be `https` or a loopback address (`http://127.0.0.1:<port>/...`),
+so an app can receive the sign-in itself (RFC 8252).
+
 ## Running MCP Servers in Docker
 
 When running Moltis in Docker, you have two options for stdio-based MCP servers:
