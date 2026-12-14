@@ -173,6 +173,20 @@ pub fn parse_server_config(
         None => existing.and_then(|cfg| cfg.display_name.clone()),
     };
 
+    let public_only = params
+        .get("publicOnly")
+        .and_then(Value::as_bool)
+        .or_else(|| existing.map(|cfg| cfg.public_only))
+        .unwrap_or(false);
+    if public_only
+        && !matches!(
+            transport,
+            TransportType::Sse | TransportType::StreamableHttp
+        )
+    {
+        return Err(Error::message("a public-only server must be an online one"));
+    }
+
     if matches!(transport, TransportType::Stdio) {
         crate::stdio_policy::validate_stdio_config(&command, &args, &env)?;
     }
@@ -195,6 +209,7 @@ pub fn parse_server_config(
         headers,
         oauth,
         display_name,
+        public_only,
     })
 }
 
@@ -341,6 +356,7 @@ mod tests {
             },
             oauth: None,
             display_name: Some("My Server".to_string()),
+            public_only: false,
         };
 
         // Update only display_name, rest should be preserved
@@ -384,6 +400,7 @@ mod tests {
                 scopes: vec!["read".to_string()],
             }),
             display_name: None,
+            public_only: false,
         };
 
         let cfg = parse_server_config(
@@ -454,6 +471,7 @@ mod tests {
             },
             oauth: None,
             display_name: None,
+            public_only: false,
         };
 
         // Replace X-Replace, don't mention X-Keep
@@ -497,6 +515,7 @@ mod tests {
             },
             oauth: None,
             display_name: None,
+            public_only: false,
         };
 
         let cfg = parse_server_config(
@@ -546,6 +565,7 @@ mod tests {
             headers: HashMap::new(),
             oauth: None,
             display_name: None,
+            public_only: false,
         };
 
         // Omit timeout — should preserve existing
@@ -598,6 +618,7 @@ mod tests {
             headers: HashMap::new(),
             oauth: None,
             display_name: None,
+            public_only: false,
         };
 
         let cfg = parse_server_config(
@@ -639,6 +660,7 @@ mod tests {
             headers: HashMap::new(),
             oauth: None,
             display_name: None,
+            public_only: false,
         };
 
         let cfg = parse_server_config(
@@ -650,5 +672,33 @@ mod tests {
         .unwrap();
 
         assert!(cfg.env.is_empty());
+    }
+
+    #[test]
+    fn public_only_is_kept_and_limited_to_online_servers() {
+        let Ok(cfg) = parse_server_config(
+            &serde_json::json!({
+                "transport": "streamable-http",
+                "url": "https://mcp.example.com/mcp",
+                "publicOnly": true
+            }),
+            None,
+        ) else {
+            panic!("valid config rejected")
+        };
+        assert!(cfg.public_only);
+        let Ok(updated) =
+            parse_server_config(&serde_json::json!({ "display_name": "X" }), Some(&cfg))
+        else {
+            panic!("valid update rejected")
+        };
+        assert!(updated.public_only, "an update must keep the flag");
+        assert!(
+            parse_server_config(
+                &serde_json::json!({ "command": "echo", "publicOnly": true }),
+                None
+            )
+            .is_err()
+        );
     }
 }

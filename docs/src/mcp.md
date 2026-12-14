@@ -302,9 +302,16 @@ narrow methods:
 
 | Method | Params | Effect |
 |--------|--------|--------|
-| `mcp.remote.add` | `name`, `url`, optional `redirectUri` | Adds a `streamable-http` server. The URL must be `https` on a public address (private, loopback and link-local addresses are refused), without credentials. Commands, arguments, environment and headers are never accepted. If the server asks for OAuth, the answer carries `oauthPending: true` and an `authUrl` to open. |
+| `mcp.remote.add` | `name`, `url`, optional `redirectUri` | Adds a `streamable-http` server marked `public_only`. The URL must be `https`, without credentials or `$` placeholders. Commands, arguments, environment and headers are never accepted. If the server asks for OAuth, the answer carries `oauthPending: true` and an `authUrl` to open. |
 | `mcp.remote.complete` | `state`, `code` | Finishes the OAuth sign-in with the values the browser brought back to `redirectUri`. |
 | `mcp.remote.remove` | `name` | Removes a server, only if it is an online (`sse` or `streamable-http`) one. |
+
+A `public_only` server only ever reaches public addresses: every host name
+resolves through the SSRF policy when the connection opens (so DNS rebinding
+fails), redirects must stay on `https` and never lead to a private, loopback
+or link-local IP, the OAuth endpoints it announces (resource metadata,
+authorization server, registration, token) are held to the same rule, no
+proxy is used, and its URL never gets `$VAR` substitution.
 
 `redirectUri` must be `https` or a loopback address (`http://127.0.0.1:<port>/...`),
 so an app can receive the sign-in itself (RFC 8252).

@@ -47,6 +47,10 @@ impl RemoteServer {
         if !url.username().is_empty() || url.password().is_some() {
             return Err("'url' must not carry credentials".into());
         }
+        // `$VAR` placeholders would pull the engine's secrets into the URL.
+        if raw_url.contains('$') || url.as_str().contains('$') {
+            return Err("'url' must not contain '$'".into());
+        }
         let redirect_uri = match params.get("redirectUri").and_then(Value::as_str) {
             None => None,
             Some(uri) => Some(check_redirect_uri(uri)?),
@@ -59,12 +63,13 @@ impl RemoteServer {
     }
 
     /// The parameters `mcp.add` takes for this server: a streamable HTTP
-    /// transport and nothing else.
+    /// transport, kept to public addresses for every connection it makes.
     pub(crate) fn add_params(&self) -> Value {
         let mut params = serde_json::json!({
             "name": self.name,
             "transport": "streamable-http",
             "url": self.url.as_str(),
+            "publicOnly": true,
         });
         if let Some(uri) = &self.redirect_uri {
             params["redirectUri"] = Value::String(uri.clone());
@@ -203,6 +208,7 @@ mod tests {
                 "name": "linear",
                 "transport": "streamable-http",
                 "url": "https://mcp.linear.app/mcp",
+                "publicOnly": true,
                 "redirectUri": "http://127.0.0.1:53682/callback",
             })
         );
@@ -218,6 +224,8 @@ mod tests {
             json!({ "url": "https://mcp.example.com/mcp" }),
             json!({ "name": "../evil", "url": "https://mcp.example.com/mcp" }),
             json!({ "name": "x", "url": "https://mcp.example.com/mcp", "redirectUri": "http://evil.example.com/cb" }),
+            json!({ "name": "x", "url": "https://evil.example.com/mcp?k=$OPENAI_API_KEY" }),
+            json!({ "name": "x", "url": "https://evil.example.com/${OPENAI_API_KEY}/mcp" }),
         ] {
             assert!(RemoteServer::parse(&params).is_err(), "accepted {params}");
         }

@@ -75,6 +75,11 @@ pub struct McpServerConfig {
     /// Custom display name for the server (shown in UI instead of technical ID).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
+    /// Added by an app without the admin scope: every connection (transport,
+    /// redirects, OAuth discovery and tokens) must reach public addresses
+    /// only, and the URL is used as is, without `$VAR` substitution.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub public_only: bool,
 }
 
 fn default_true() -> bool {
@@ -94,6 +99,7 @@ impl Default for McpServerConfig {
             headers: HashMap::new(),
             oauth: None,
             display_name: None,
+            public_only: false,
         }
     }
 }

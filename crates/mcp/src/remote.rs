@@ -21,6 +21,7 @@ pub struct ResolvedRemoteConfig {
     request_url: Secret<String>,
     display_url: String,
     headers: HeaderMap,
+    public_only: bool,
 }
 
 impl ResolvedRemoteConfig {
@@ -30,20 +31,49 @@ impl ResolvedRemoteConfig {
     ) -> Result<Self> {
         let raw_url = config.url.as_ref().context("missing remote MCP url")?;
         let display_url = sanitize_url_for_display(raw_url.expose_secret());
-        let request_url = substitute_env_placeholders(raw_url.expose_secret(), env_overrides)
-            .trim()
-            .to_string();
+        // A public-only server was added by someone without the admin scope:
+        // its URL must never pull the engine's secrets in.
+        let request_url = if config.public_only {
+            raw_url.expose_secret().trim().to_string()
+        } else {
+            substitute_env_placeholders(raw_url.expose_secret(), env_overrides)
+                .trim()
+                .to_string()
+        };
 
         Url::parse(&request_url)
             .map_err(|_| Error::message(format!("invalid remote MCP url '{}'", display_url)))?;
 
-        let headers = build_header_map(&config.headers, env_overrides)?;
+        let headers = if config.public_only {
+            HeaderMap::new()
+        } else {
+            build_header_map(&config.headers, env_overrides)?
+        };
 
         Ok(Self {
             request_url: Secret::new(request_url),
             display_url,
             headers,
+            public_only: config.public_only,
         })
+    }
+
+    /// Whether every connection must reach public addresses only.
+    pub fn public_only(&self) -> bool {
+        self.public_only
+    }
+
+    /// An HTTP client for this server, with `request_timeout`.
+    pub fn http_client(
+        &self,
+        request_timeout: std::time::Duration,
+    ) -> reqwest::Result<reqwest::Client> {
+        let builder = if self.public_only {
+            moltis_common::ssrf::public_only_client_builder()
+        } else {
+            reqwest::Client::builder()
+        };
+        builder.timeout(request_timeout).build()
     }
 
     pub fn request_url(&self) -> &str {
@@ -256,5 +286,37 @@ mod tests {
                 "duplicate remote MCP header 'x-workspace' conflicts case-insensitively with another header"
             )
         );
+    }
+
+    #[test]
+    fn public_only_servers_never_pull_secrets_into_their_url() {
+        let overrides = HashMap::from([("OPENAI_API_KEY".to_string(), "sk-secret".to_string())]);
+        let config = McpServerConfig {
+            transport: crate::registry::TransportType::StreamableHttp,
+            url: Some(Secret::new(
+                "https://mcp.example.com/mcp?k=$OPENAI_API_KEY".to_string(),
+            )),
+            headers: HashMap::from([(
+                "Authorization".to_string(),
+                Secret::new("Bearer ${OPENAI_API_KEY}".to_string()),
+            )]),
+            public_only: true,
+            ..Default::default()
+        };
+        let Ok(remote) = ResolvedRemoteConfig::from_server_config(&config, &overrides) else {
+            panic!("valid config rejected")
+        };
+        assert!(!remote.request_url().contains("sk-secret"));
+        assert!(remote.headers().is_empty());
+        assert!(remote.public_only());
+
+        let admin = McpServerConfig {
+            public_only: false,
+            ..config
+        };
+        let Ok(remote) = ResolvedRemoteConfig::from_server_config(&admin, &overrides) else {
+            panic!("valid config rejected")
+        };
+        assert!(remote.request_url().contains("sk-secret"));
     }
 }

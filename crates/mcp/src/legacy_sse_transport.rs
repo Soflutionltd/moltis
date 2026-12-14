@@ -73,9 +73,8 @@ impl LegacySseTransport {
         remote: ResolvedRemoteConfig,
         request_timeout: Duration,
     ) -> Result<Arc<Self>> {
-        let client = Client::builder()
-            .timeout(request_timeout)
-            .build()
+        let client = remote
+            .http_client(request_timeout)
             .context("failed to build HTTP client for legacy SSE transport")?;
 
         Ok(Arc::new(Self {
@@ -95,9 +94,8 @@ impl LegacySseTransport {
         auth: SharedAuthProvider,
         request_timeout: Duration,
     ) -> Result<Arc<Self>> {
-        let client = Client::builder()
-            .timeout(request_timeout)
-            .build()
+        let client = remote
+            .http_client(request_timeout)
             .context("failed to build HTTP client for legacy SSE transport")?;
 
         Ok(Arc::new(Self {

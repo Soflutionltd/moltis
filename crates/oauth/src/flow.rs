@@ -59,6 +59,12 @@ impl OAuthFlow {
         }
     }
 
+    /// Like [`Self::new`], on a given HTTP client (for instance one that
+    /// reaches public addresses only).
+    pub fn with_client(config: OAuthConfig, client: reqwest::Client) -> Self {
+        Self { config, client }
+    }
+
     /// Build the authorization URL and generate PKCE + state.
     pub fn start(&self) -> Result<AuthorizationRequest> {
         #[cfg(feature = "metrics")]

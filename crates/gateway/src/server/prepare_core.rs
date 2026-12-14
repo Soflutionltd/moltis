@@ -394,6 +394,7 @@ pub async fn prepare_gateway_core_with_profile(
                             .collect(),
                         oauth,
                         display_name: entry.display_name.clone(),
+                        public_only: false,
                     });
             }
         }

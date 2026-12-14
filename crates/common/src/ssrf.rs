@@ -222,6 +222,49 @@ pub fn ssrf_check_blocking(url: &Url, allowlist: &[ipnet::IpNet]) -> Result<()> 
     ssrf_check_blocking_resolve(url, allowlist).map(|_| ())
 }
 
+/// Refuses a URL whose host is a non-global IP address. Names are checked
+/// when they resolve, by [`SsrfDnsResolver`].
+pub fn ensure_public_literal(url: &Url) -> Result<()> {
+    let ip = match url.host() {
+        Some(Host::Ipv4(v4)) => IpAddr::V4(v4),
+        Some(Host::Ipv6(v6)) => IpAddr::V6(v6),
+        Some(Host::Domain(_)) => return Ok(()),
+        None => return Err(Error::message("URL has no host")),
+    };
+    if is_private_ip(&ip) {
+        return Err(Error::message(format!(
+            "SSRF blocked: {ip} is not a public address"
+        )));
+    }
+    Ok(())
+}
+
+/// Most redirects a public-only client follows.
+const MAX_PUBLIC_REDIRECTS: usize = 10;
+
+/// A client for addresses chosen by someone else: every name resolves
+/// through the SSRF policy at connection time (no DNS rebinding), redirects
+/// stay on https and never reach a non-global IP literal, and no proxy is
+/// used, so the policy sees the real destination.
+pub fn public_only_client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .no_proxy()
+        .default_headers(crate::http_client::build_default_headers())
+        .dns_resolver(std::sync::Arc::new(SsrfDnsResolver::new(Vec::new())))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= MAX_PUBLIC_REDIRECTS {
+                return attempt.error("too many redirects");
+            }
+            if attempt.url().scheme() != "https" {
+                return attempt.error("redirect away from https refused");
+            }
+            match ensure_public_literal(attempt.url()) {
+                Ok(()) => attempt.follow(),
+                Err(error) => attempt.error(error.to_string()),
+            }
+        }))
+}
+
 /// `reqwest` DNS resolver that validates every resolved IP against the SSRF
 /// policy at connection time, preventing DNS-rebinding TOCTOU attacks even for
 /// long-lived HTTP clients.
@@ -264,8 +307,8 @@ mod tests {
 
     use {
         super::{
-            extract_embedded_ipv4, is_private_ip, is_ssrf_allowed, ssrf_check, ssrf_check_blocking,
-            ssrf_check_resolve,
+            ensure_public_literal, extract_embedded_ipv4, is_private_ip, is_ssrf_allowed,
+            public_only_client_builder, ssrf_check, ssrf_check_blocking, ssrf_check_resolve,
         },
         url::Url,
     };
@@ -479,5 +522,57 @@ mod tests {
         assert_eq!(addrs.len(), 1);
         assert_eq!(addrs[0].port(), 8080);
         assert_eq!(addrs[0].ip().to_string(), "172.22.1.5");
+    }
+
+    #[test]
+    fn public_literal_check_refuses_private_ips_only() {
+        for blocked in [
+            "https://127.0.0.1/x",
+            "https://10.0.0.1/x",
+            "https://169.254.169.254/latest",
+            "https://[::1]/x",
+        ] {
+            let Ok(url) = Url::parse(blocked) else {
+                panic!("bad test URL {blocked}")
+            };
+            assert!(ensure_public_literal(&url).is_err(), "{blocked} allowed");
+        }
+        for allowed in ["https://1.1.1.1/x", "https://mcp.example.com/x"] {
+            let Ok(url) = Url::parse(allowed) else {
+                panic!("bad test URL {allowed}")
+            };
+            assert!(ensure_public_literal(&url).is_ok(), "{allowed} refused");
+        }
+    }
+
+    #[tokio::test]
+    async fn public_only_client_refuses_redirects_to_private_addresses() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let Ok(listener) = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await else {
+            panic!("cannot listen")
+        };
+        let Ok(address) = listener.local_addr() else {
+            panic!("no address")
+        };
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0_u8; 1024];
+                let _ = socket.read(&mut request).await;
+                let _ = socket
+                    .write_all(
+                        b"HTTP/1.1 307 Temporary Redirect\r\nLocation: https://127.0.0.1:1/metadata\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+            }
+        });
+        let Ok(client) = public_only_client_builder().build() else {
+            panic!("cannot build the client")
+        };
+        let result = client.get(format!("http://{address}/start")).send().await;
+        let Err(error) = result else {
+            panic!("the redirect to a private address was followed")
+        };
+        assert!(error.is_redirect(), "unexpected error: {error}");
     }
 }

@@ -101,6 +101,8 @@ pub struct McpOAuthProvider {
     last_www_authenticate: RwLock<Option<String>>,
     /// Optional manual override (skip discovery).
     oauth_override: Option<McpOAuthOverride>,
+    /// Every OAuth request must reach public addresses only.
+    public_only: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -125,6 +127,7 @@ impl McpOAuthProvider {
             pending_oauth: RwLock::new(None),
             last_www_authenticate: RwLock::new(None),
             oauth_override: None,
+            public_only: false,
         }
     }
 
@@ -147,6 +150,7 @@ impl McpOAuthProvider {
             pending_oauth: RwLock::new(None),
             last_www_authenticate: RwLock::new(None),
             oauth_override: None,
+            public_only: false,
         }
     }
 
@@ -154,6 +158,37 @@ impl McpOAuthProvider {
     pub fn with_oauth_override(mut self, ov: McpOAuthOverride) -> Self {
         self.oauth_override = Some(ov);
         self
+    }
+
+    /// Sends every OAuth request (discovery, registration, tokens) through a
+    /// client that reaches public addresses only, for a server added by an
+    /// app without the admin scope.
+    pub fn public_only(mut self) -> Result<Self> {
+        self.http_client = moltis_common::ssrf::public_only_client_builder()
+            .build()
+            .context("failed to build public-only OAuth client")?;
+        self.public_only = true;
+        Ok(self)
+    }
+
+    /// Refuses an endpoint the server pointed to when it is a non-global IP
+    /// literal (names are checked when they resolve).
+    fn guard(&self, url: &str, what: &str) -> Result<()> {
+        if !self.public_only {
+            return Ok(());
+        }
+        let parsed = Url::parse(url).with_context(|| format!("invalid {what} URL"))?;
+        moltis_common::ssrf::ensure_public_literal(&parsed)
+            .map_err(|e| Error::message(format!("{what} URL refused: {e}")))
+    }
+
+    /// The OAuth flow for `config`, on this provider's HTTP client.
+    fn flow(&self, config: OAuthConfig) -> OAuthFlow {
+        if self.public_only {
+            OAuthFlow::with_client(config, self.http_client.clone())
+        } else {
+            OAuthFlow::new(config)
+        }
     }
 
     /// Token store key for this server.
@@ -217,7 +252,8 @@ impl McpOAuthProvider {
             device_flow: false,
         };
 
-        let flow = OAuthFlow::new(config);
+        self.guard(&config.token_url, "token endpoint")?;
+        let flow = self.flow(config);
         match flow.refresh(refresh_token.expose_secret()).await {
             Ok(new_tokens) => {
                 self.token_store
@@ -300,7 +336,7 @@ impl McpOAuthProvider {
             "starting MCP OAuth authorization flow"
         );
 
-        let flow = OAuthFlow::new(config.clone());
+        let flow = self.flow(config.clone());
         let auth_req = flow.start().context("failed to start OAuth flow")?;
 
         *self.pending_oauth.write().await = Some(PendingOAuthFlow {
@@ -332,7 +368,7 @@ impl McpOAuthProvider {
             return Ok(false);
         };
 
-        let flow = OAuthFlow::new(pending.config);
+        let flow = self.flow(pending.config);
         let tokens = flow
             .exchange(code, &pending.verifier)
             .await
@@ -410,6 +446,7 @@ impl McpOAuthProvider {
                 debug!(url = %meta_url, "using resource_metadata URL from WWW-Authenticate");
                 let meta_url = Url::parse(&meta_url)
                     .context("invalid resource_metadata URL in WWW-Authenticate header")?;
+                self.guard(meta_url.as_str(), "resource metadata")?;
                 // The resource_metadata URL from WWW-Authenticate is already the
                 // complete metadata endpoint — do NOT pass through
                 // fetch_resource_metadata() which would append another
@@ -444,6 +481,7 @@ impl McpOAuthProvider {
                     .context("no authorization_servers in protected resource metadata")?;
                 let as_url = Url::parse(as_url_str)
                     .with_context(|| format!("invalid authorization server URL: {as_url_str}"))?;
+                self.guard(as_url.as_str(), "authorization server")?;
                 let as_meta = fetch_as_metadata(&self.http_client, &as_url)
                     .await
                     .context("failed to fetch authorization server metadata")?;
@@ -485,6 +523,10 @@ impl McpOAuthProvider {
                 (as_meta, resource, Vec::new())
             },
         };
+        self.guard(&as_meta.token_endpoint, "token endpoint")?;
+        if let Some(registration) = &as_meta.registration_endpoint {
+            self.guard(registration, "registration endpoint")?;
+        }
         let scopes = if resource_scopes.is_empty() {
             as_meta.scopes_supported.clone()
         } else {
@@ -1343,5 +1385,34 @@ mod tests {
         resource_meta.assert_async().await;
         as_meta.assert_async().await;
         register.assert_async().await;
+    }
+
+    #[test]
+    fn public_only_providers_refuse_private_endpoints() {
+        let Ok(provider) = McpOAuthProvider::new("x", "https://mcp.example.com").public_only()
+        else {
+            panic!("cannot build the provider")
+        };
+        assert!(
+            provider
+                .guard("https://10.0.0.1/token", "token endpoint")
+                .is_err()
+        );
+        assert!(
+            provider
+                .guard("https://169.254.169.254/latest", "token endpoint")
+                .is_err()
+        );
+        assert!(
+            provider
+                .guard("https://auth.example.com/token", "token endpoint")
+                .is_ok()
+        );
+        let admin = McpOAuthProvider::new("x", "https://mcp.example.com");
+        assert!(
+            admin
+                .guard("https://10.0.0.1/token", "token endpoint")
+                .is_ok()
+        );
     }
 }
