@@ -206,12 +206,17 @@ impl LiveProviderSetupService {
             .save_config(provider_name, None, None, Some(models))
             .map_err(ServiceError::message)?;
 
-        // Update the cross-provider priority list.
+        // Update the cross-provider priority list. It also picks the model
+        // for sessions without one, so keep it in the config file to survive
+        // a restart.
         if let Some(ref priority) = self.priority_models {
             let mut list = priority.write().await;
             let normalized = model.to_string();
             list.retain(|m| m != &normalized);
             list.insert(0, normalized);
+            let saved = list.clone();
+            moltis_config::update_config(|config| config.chat.priority_models = saved)
+                .map_err(ServiceError::message)?;
         }
 
         info!(

@@ -507,11 +507,13 @@ impl LiveChatService {
         };
         let model_id = explicit_model.as_deref().or(session_model.as_deref());
 
+        let priority_models = self.priority_models.read().await.clone();
         let provider_result: Result<Arc<dyn moltis_agents::model::LlmProvider>, String> = {
             let reg = self.providers.read().await;
             let primary_result = model_selection::resolve_primary(
                 &reg,
                 model_id,
+                &priority_models,
                 stream_only,
                 self.config.chat.reasoning_default,
             );

@@ -369,6 +369,9 @@ pub struct LiveChatService {
     pub(in crate::service) config: moltis_config::MoltisConfig,
     /// Failover configuration for automatic model/provider failover.
     pub(in crate::service) failover_config: moltis_config::schema::FailoverConfig,
+    /// Models the user picked, most recent first. The first one available
+    /// serves a session that has no model of its own.
+    pub(in crate::service) priority_models: Arc<RwLock<Vec<String>>>,
 }
 
 impl LiveChatService {
@@ -436,6 +439,7 @@ impl LiveChatService {
             active_reply_medium: Arc::new(RwLock::new(HashMap::new())),
             config: moltis_config::discover_and_load(),
             failover_config: moltis_config::schema::FailoverConfig::default(),
+            priority_models: Arc::new(RwLock::new(Vec::new())),
         }
     }
 
@@ -446,6 +450,12 @@ impl LiveChatService {
 
     pub fn with_failover(mut self, config: moltis_config::schema::FailoverConfig) -> Self {
         self.failover_config = config;
+        self
+    }
+
+    /// Share the live list of preferred models (see `LiveModelService`).
+    pub fn with_priority_models(mut self, priority_models: Arc<RwLock<Vec<String>>>) -> Self {
+        self.priority_models = priority_models;
         self
     }
 

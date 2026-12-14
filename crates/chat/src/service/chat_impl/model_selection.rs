@@ -8,6 +8,7 @@ use {
 pub(super) fn resolve_primary(
     registry: &ProviderRegistry,
     model_id: Option<&str>,
+    priority_models: &[String],
     stream_only: bool,
     reasoning_default: Option<ReasoningEffort>,
 ) -> Result<Arc<dyn LlmProvider>, String> {
@@ -22,12 +23,21 @@ pub(super) fn resolve_primary(
             format!("model '{}' not found. available: {:?}", id, available)
         });
     }
-    let provider = if stream_only {
-        registry.first()
-    } else {
-        registry.first_with_tools()
-    }
-    .ok_or_else(|| "no LLM providers configured".to_string())?;
+    // The model the user picked last comes first, as long as it is
+    // registered and can run the agent's tools.
+    let preferred = priority_models
+        .iter()
+        .filter_map(|id| registry.get(id))
+        .find(|provider| stream_only || provider.supports_tools());
+    let provider = preferred
+        .or_else(|| {
+            if stream_only {
+                registry.first()
+            } else {
+                registry.first_with_tools()
+            }
+        })
+        .ok_or_else(|| "no LLM providers configured".to_string())?;
     Ok(reasoning_default
         .and_then(|effort| Arc::clone(&provider).with_reasoning_effort(effort))
         .unwrap_or(provider))
@@ -124,7 +134,7 @@ mod tests {
             for supported in [false, true] {
                 let registry = registry(supported);
                 for default in [None, Some(ReasoningEffort::High)] {
-                    let provider = resolve_primary(&registry, None, stream_only, default)?;
+                    let provider = resolve_primary(&registry, None, &[], stream_only, default)?;
                     assert_eq!(provider.supports_tools(), !stream_only);
                     assert_eq!(provider.reasoning_effort(), default.filter(|_| supported));
                     let restored = registry
@@ -135,7 +145,7 @@ mod tests {
                     // Explicit and session selections share this path, including bare Off IDs.
                     for selected in ["test::plain", "test::plain@reasoning-low"] {
                         let provider =
-                            resolve_primary(&registry, Some(selected), stream_only, default)?;
+                            resolve_primary(&registry, Some(selected), &[], stream_only, default)?;
                         let expected =
                             (supported && selected.contains('@')).then_some(ReasoningEffort::Low);
                         assert_eq!(provider.reasoning_effort(), expected);
@@ -146,6 +156,7 @@ mod tests {
                     resolve_primary(
                         &registry,
                         Some("missing"),
+                        &[],
                         stream_only,
                         Some(ReasoningEffort::High)
                     )
@@ -157,11 +168,34 @@ mod tests {
             resolve_primary(
                 &ProviderRegistry::empty(),
                 None,
+                &[],
                 false,
                 Some(ReasoningEffort::High)
             )
             .is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn picked_model_comes_first_when_it_runs_tools() -> Result<(), String> {
+        let registry = registry(false);
+        let priority = ["missing".to_string(), "test::tools".to_string()];
+        let provider = resolve_primary(&registry, None, &priority, false, None)?;
+        assert_eq!(
+            provider.id(),
+            registry.get("test::tools").ok_or("tools model")?.id()
+        );
+        // A picked model without tools cannot run the agent: fall back.
+        let plain_first = ["test::plain".to_string()];
+        let provider = resolve_primary(&registry, None, &plain_first, false, None)?;
+        assert!(provider.supports_tools());
+        // Streaming only needs text, so the picked model is used as is.
+        let provider = resolve_primary(&registry, None, &plain_first, true, None)?;
+        assert!(!provider.supports_tools());
+        // An explicit choice still wins over the preference.
+        let provider = resolve_primary(&registry, Some("test::plain"), &priority, false, None)?;
+        assert!(!provider.supports_tools());
         Ok(())
     }
 }
