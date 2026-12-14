@@ -29,6 +29,7 @@ final class ChatStore: ObservableObject {
         guard !text.isEmpty, let connectionStore, connectionStore.state.isConnected else { return }
         let wsClient = connectionStore.wsClient
 
+        let sentSession = currentSessionKey
         draftMessage = ""
         pendingUserMessageEcho = (sessionKey: currentSessionKey, text: text)
 
@@ -49,6 +50,7 @@ final class ChatStore: ObservableObject {
             ]
             _ = try await wsClient.send(method: "chat.send", params: params)
         } catch {
+            guard currentSessionKey == sentSession else { return }
             pendingUserMessageEcho = nil
             logger.error("Failed to send message: \(error.localizedDescription)")
             messages.append(ChatMessage(role: .error, text: error.localizedDescription))
@@ -57,12 +59,14 @@ final class ChatStore: ObservableObject {
     }
 
     func abortGeneration() async {
+        let session = currentSessionKey
         guard let wsClient = connectionStore?.wsClient else { return }
         do {
             let params: [String: AnyCodable] = [
                 "sessionKey": AnyCodable(currentSessionKey)
             ]
             let response = try await wsClient.send(method: "chat.abort", params: params)
+            guard currentSessionKey == session else { return }
             if let payload = response.payload,
                let dict = payload.value as? [String: Any],
                dict["aborted"] as? Bool == true {
@@ -98,6 +102,7 @@ final class ChatStore: ObservableObject {
                 "sessionKey": AnyCodable(sessionKey)
             ]
             let response = try await wsClient.send(method: "chat.history", params: params)
+            guard currentSessionKey == sessionKey, !isStreaming else { return }
             if let payload = response.payload,
                let historyArray = payload.value as? [[String: Any]] {
                 messages = historyArray.compactMap { parseHistoryMessage($0) }
@@ -111,6 +116,13 @@ final class ChatStore: ObservableObject {
 
     func handleChatEvent(_ payload: ChatEventPayload) {
         guard let state = payload.state else { return }
+        // Scheduled jobs and other devices also emit events on this socket.
+        if let key = payload.sessionKey, key != currentSessionKey {
+            if state == .userMessage || state == .final_, let text = payload.text, !text.isEmpty {
+                connectionStore?.sessionStore.updatePreview(for: key, preview: text, model: payload.model)
+            }
+            return
+        }
 
         switch state {
         case .userMessage:
@@ -252,6 +264,9 @@ final class ChatStore: ObservableObject {
 
     func switchSession(key: String) async {
         currentSessionKey = key
+        currentThinkingText = nil
+        pendingUserMessageEcho = nil
+        peekResult = nil
         messages.removeAll()
         isStreaming = false
         activeToolCalls.removeAll()
@@ -262,6 +277,7 @@ final class ChatStore: ObservableObject {
         do {
             let params: [String: AnyCodable] = ["key": AnyCodable(key)]
             _ = try await wsClient.send(method: "sessions.switch", params: params)
+            guard currentSessionKey == key else { return }
             await loadHistory(for: key)
         } catch {
             logger.error("Failed to switch session: \(error.localizedDescription)")
@@ -271,12 +287,14 @@ final class ChatStore: ObservableObject {
     // MARK: - Peek
 
     func peekSession() async {
+        let session = currentSessionKey
         guard let wsClient = connectionStore?.wsClient else { return }
         do {
             let params: [String: AnyCodable] = [
                 "sessionKey": AnyCodable(currentSessionKey)
             ]
             let response = try await wsClient.send(method: "chat.peek", params: params)
+            guard currentSessionKey == session else { return }
             if let payload = response.payload,
                let dict = payload.value as? [String: Any] {
                 let active = dict["active"] as? Bool ?? false
