@@ -205,6 +205,17 @@ final class ChatStore: ObservableObject {
             }
 
         case .final_:
+            // A provider can send only a final event, or revise streamed text.
+            if let text = payload.text, !text.isEmpty {
+                if let msgId = streamingMessageId,
+                   let idx = messages.firstIndex(where: { $0.id == msgId }) {
+                    messages[idx].text = text
+                } else {
+                    let reply = ChatMessage(role: .assistant, text: text)
+                    messages.append(reply)
+                    streamingMessageId = reply.id
+                }
+            }
             if let msgId = streamingMessageId,
                let idx = messages.firstIndex(where: { $0.id == msgId }) {
                 messages[idx].isStreaming = false
