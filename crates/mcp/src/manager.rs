@@ -872,6 +872,9 @@ impl McpManager {
     pub async fn remove_server(&self, name: &str) -> Result<bool> {
         self.stop_server(name).await;
         let mut inner = self.inner.write().await;
+        if let Some(provider) = inner.auth_providers.get(name) {
+            provider.forget_remote_token()?;
+        }
         inner.auth_providers.remove(name);
         inner.registry.remove(name)
     }

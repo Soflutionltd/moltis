@@ -26,6 +26,8 @@ pub(crate) use moltis_mcp_agent_bridge::sync_mcp_tools;
 
 /// Live MCP service delegating to `McpManager`.
 pub struct LiveMcpService {
+    // Keep name assignment, first start and failed-start rollback together.
+    mutations: tokio::sync::Semaphore,
     manager: Arc<moltis_mcp::McpManager>,
     /// Shared tool registry for syncing MCP tools into the agent loop.
     /// Set after construction via `set_tool_registry`.
@@ -41,6 +43,7 @@ impl LiveMcpService {
         credential_store: Option<Arc<crate::auth::CredentialStore>>,
     ) -> Self {
         Self {
+            mutations: tokio::sync::Semaphore::new(1),
             manager,
             tool_registry: RwLock::new(None),
             config_env_overrides,
@@ -111,11 +114,22 @@ impl McpService for LiveMcpService {
             parse_server_config(&params, None).map_err(|e| ServiceError::message(e.to_string()))?;
         self.refresh_manager_env_overrides().await;
 
+        let _permit = self
+            .mutations
+            .acquire()
+            .await
+            .map_err(ServiceError::message)?;
+        let remote = config.public_only;
         // If a server with this name already exists, append a numeric suffix.
         let final_name = {
             let reg = self.manager.registry_snapshot().await;
             let mut candidate = name.to_string();
             let mut n = 2u32;
+            if remote && reg.servers.contains_key(name) {
+                return Err(ServiceError::message(format!(
+                    "a tool named '{name}' is already connected"
+                )));
+            }
             while reg.servers.contains_key(&candidate) {
                 candidate = format!("{name}-{n}");
                 n += 1;
@@ -124,44 +138,56 @@ impl McpService for LiveMcpService {
         };
 
         info!(server = %final_name, "adding MCP server via API");
-        match self
-            .manager
-            .add_server(final_name.clone(), config, true)
-            .await
-        {
-            Ok(_) => {
-                self.sync_tools_if_ready().await;
-                Ok(serde_json::json!({ "ok": true, "name": final_name }))
-            },
-            Err(e) => {
-                if matches!(
-                    e,
-                    moltis_mcp::Error::Manager(moltis_mcp::McpManagerError::OAuthRequired { .. })
-                ) {
-                    if let Some(uri) = redirect_uri {
-                        let auth_url = self
-                            .manager
-                            .oauth_start_server(&final_name, &uri)
-                            .await
-                            .map_err(ServiceError::message)?;
-                        Ok(serde_json::json!({
-                            "ok": true,
-                            "name": final_name,
-                            "oauthPending": true,
-                            "authUrl": auth_url
-                        }))
+        let result = async {
+            match self
+                .manager
+                .add_server(final_name.clone(), config, true)
+                .await
+            {
+                Ok(_) => {
+                    self.sync_tools_if_ready().await;
+                    Ok(serde_json::json!({ "ok": true, "name": final_name }))
+                },
+                Err(e) => {
+                    if matches!(
+                        e,
+                        moltis_mcp::Error::Manager(
+                            moltis_mcp::McpManagerError::OAuthRequired { .. }
+                        )
+                    ) {
+                        if let Some(uri) = redirect_uri {
+                            let auth_url = self
+                                .manager
+                                .oauth_start_server(&final_name, &uri)
+                                .await
+                                .map_err(ServiceError::message)?;
+                            Ok(serde_json::json!({
+                                "ok": true,
+                                "name": final_name,
+                                "oauthPending": true,
+                                "authUrl": auth_url
+                            }))
+                        } else {
+                            Ok(serde_json::json!({
+                                "ok": true,
+                                "name": final_name,
+                                "oauthPending": true
+                            }))
+                        }
                     } else {
-                        Ok(serde_json::json!({
-                            "ok": true,
-                            "name": final_name,
-                            "oauthPending": true
-                        }))
+                        Err(ServiceError::message(e))
                     }
-                } else {
-                    Err(ServiceError::message(e))
-                }
-            },
+                },
+            }
         }
+        .await;
+        if remote && result.is_err() {
+            self.manager
+                .remove_server(&final_name)
+                .await
+                .map_err(ServiceError::message)?;
+        }
+        result
     }
 
     async fn remove(&self, params: Value) -> ServiceResult {
@@ -170,6 +196,11 @@ impl McpService for LiveMcpService {
             .and_then(|v| v.as_str())
             .ok_or_else(|| "missing 'name' parameter".to_string())?;
 
+        let _permit = self
+            .mutations
+            .acquire()
+            .await
+            .map_err(ServiceError::message)?;
         let removed = self
             .manager
             .remove_server(name)

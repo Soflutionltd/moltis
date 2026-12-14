@@ -124,20 +124,7 @@ pub(super) fn register(reg: &mut MethodRegistry) {
                         format!("a tool named '{}' is already connected", server.name),
                     ));
                 }
-                match mcp.add(server.add_params()).await {
-                    Ok(answer) => Ok(answer),
-                    Err(error) => {
-                        // The registry keeps a server whose first start failed;
-                        // from an app, that is only a broken entry to clean up.
-                        let servers = mcp.list().await.map_err(ErrorShape::from)?;
-                        if has_server(&servers, &server.name) {
-                            mcp.remove(serde_json::json!({ "name": server.name }))
-                                .await
-                                .map_err(ErrorShape::from)?;
-                        }
-                        Err(ErrorShape::from(error))
-                    },
-                }
+                mcp.add(server.add_params()).await.map_err(ErrorShape::from)
             })
         }),
     );

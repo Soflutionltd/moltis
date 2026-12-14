@@ -73,6 +73,9 @@ pub trait McpAuthProvider: Send + Sync {
 
     /// Current authentication state.
     fn auth_state(&self) -> McpAuthState;
+    fn forget_remote_token(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 // ── Concrete OAuth provider ────────────────────────────────────────────────
@@ -178,6 +181,14 @@ impl McpOAuthProvider {
             return Ok(());
         }
         let parsed = Url::parse(url).with_context(|| format!("invalid {what} URL"))?;
+        if parsed.scheme() != "https"
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err(Error::message(format!(
+                "{what} requires HTTPS without credentials"
+            )));
+        }
         moltis_common::ssrf::ensure_public_literal(&parsed)
             .map_err(|e| Error::message(format!("{what} URL refused: {e}")))
     }
@@ -193,6 +204,11 @@ impl McpOAuthProvider {
 
     /// Token store key for this server.
     fn store_key(&self) -> String {
+        if self.public_only {
+            use sha2::{Digest, Sha256};
+            let digest = Sha256::digest(self.server_url.expose_secret().as_bytes());
+            return format!("remote:{digest:x}:{}", self.server_name);
+        }
         format!("mcp:{}", self.server_name)
     }
 
@@ -313,6 +329,14 @@ impl McpOAuthProvider {
                     .await?
             };
 
+        self.guard(&auth_url, "authorization endpoint")?;
+        self.guard(&token_url, "token endpoint")?;
+        if self.public_only {
+            let url = Url::parse(&auth_url).context("invalid authorization address")?;
+            moltis_common::ssrf::ssrf_check(&url, &[])
+                .await
+                .map_err(|e| Error::message(e.to_string()))?;
+        }
         let config = OAuthConfig {
             client_id,
             client_secret,
@@ -523,6 +547,7 @@ impl McpOAuthProvider {
                 (as_meta, resource, Vec::new())
             },
         };
+        self.guard(&as_meta.authorization_endpoint, "authorization endpoint")?;
         self.guard(&as_meta.token_endpoint, "token endpoint")?;
         if let Some(registration) = &as_meta.registration_endpoint {
             self.guard(registration, "registration endpoint")?;
@@ -558,11 +583,16 @@ impl McpOAuthProvider {
             // Register the exact callback URI that we'll use for this auth flow.
             // Some providers require an exact redirect URI match and reject
             // port-agnostic loopback registrations.
+            let brand = if self.public_only {
+                "Nexa"
+            } else {
+                "moltis"
+            };
             let reg = register_client(
                 &self.http_client,
                 reg_endpoint,
                 vec![redirect_uri.to_string()],
-                &format!("moltis ({})", self.server_name),
+                &format!("{brand} ({})", self.server_name),
                 &scopes,
             )
             .await
@@ -604,6 +634,15 @@ impl McpOAuthProvider {
 
 #[async_trait]
 impl McpAuthProvider for McpOAuthProvider {
+    fn forget_remote_token(&self) -> Result<()> {
+        if self.public_only {
+            self.token_store
+                .delete(&self.store_key())
+                .context("cannot remove OAuth token")?;
+        }
+        Ok(())
+    }
+
     async fn access_token(&self) -> Result<Option<Secret<String>>> {
         // Check cache first
         {
@@ -1207,6 +1246,23 @@ mod tests {
         resource_meta.assert_async().await;
         as_meta.assert_async().await;
         register.assert_async().await;
+    }
+
+    #[test]
+    fn public_tokens_are_bound_to_the_resource() -> crate::error::Result<()> {
+        let a = McpOAuthProvider::new("x", "https://a.example.com").public_only()?;
+        let b = McpOAuthProvider::new("x", "https://b.example.com").public_only()?;
+        assert_ne!(a.store_key(), b.store_key());
+        assert_ne!(a.store_key(), "mcp:x");
+        assert!(
+            a.guard("http://a.example.com", "authorization endpoint")
+                .is_err()
+        );
+        assert!(
+            a.guard("https://user@a.example.com", "registration endpoint")
+                .is_err()
+        );
+        Ok(())
     }
 
     #[test]
