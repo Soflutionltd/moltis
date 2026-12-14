@@ -55,7 +55,11 @@ enum Command {
     /// List paired devices.
     Devices,
     /// Remove a paired device.
-    Revoke { id: String },
+    Revoke {
+        id: String,
+        #[arg(long, env = "MOLTIS_BIN")]
+        moltis_bin: Option<PathBuf>,
+    },
 }
 
 fn default_dir() -> Result<PathBuf> {
@@ -141,8 +145,9 @@ async fn main() -> Result<()> {
                 println!("{}  {}", device.id, device.name);
             }
         },
-        Command::Revoke { id } => {
-            if !files.revoke(&id)? {
+        Command::Revoke { id, moltis_bin } => {
+            let issuer = moltis_bin.map(|moltis_bin| KeyIssuer { moltis_bin });
+            if !files.revoke_with_key(&id, issuer.as_ref()).await? {
                 bail!("no paired device with id {id}");
             }
             println!("Device {id} removed.");

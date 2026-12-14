@@ -27,6 +27,15 @@ pub enum AuthAction {
     ResetPassword,
     /// Reset agent identity and user profile (triggers onboarding on next start).
     ResetIdentity,
+    /// Disable credentials for a phone removed from the local tunnel.
+    RevokeTunnelKey {
+        #[arg(long)]
+        device: String,
+        #[arg(long)]
+        legacy_name: Option<String>,
+        #[arg(long)]
+        paired_at: i64,
+    },
     /// Create a new API key for authenticating with the gateway.
     CreateApiKey {
         /// Label for the API key (e.g. "CLI tool", "CI pipeline").
@@ -46,6 +55,19 @@ pub async fn handle_auth(action: AuthAction) -> Result<()> {
         AuthAction::Logout { provider } => logout(&provider),
         AuthAction::ResetPassword => reset_password().await,
         AuthAction::ResetIdentity => reset_identity(),
+        AuthAction::RevokeTunnelKey {
+            device,
+            legacy_name,
+            paired_at,
+        } => {
+            let path = moltis_config::data_dir().join("moltis.db");
+            let options = sqlx::sqlite::SqliteConnectOptions::new().filename(path);
+            let pool = sqlx::SqlitePool::connect_with(options).await?;
+            let config = moltis_config::discover_and_load();
+            let store =
+                moltis_gateway::auth::CredentialStore::with_config(pool, &config.auth).await?;
+            revoke_tunnel_key(&store, &device, legacy_name.as_deref(), paired_at).await
+        },
         AuthAction::CreateApiKey { label, scopes } => create_api_key(&label, scopes).await,
     }
 }
@@ -251,6 +273,45 @@ fn reset_password_success_lines() -> [&'static str; 2] {
     ]
 }
 
+async fn revoke_tunnel_key(
+    store: &moltis_gateway::auth::CredentialStore,
+    device: &str,
+    legacy_name: Option<&str>,
+    paired_at: i64,
+) -> Result<()> {
+    anyhow::ensure!(
+        device.len() == 64 && device.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid phone identity"
+    );
+    let label = format!("iroh:{device}");
+    let mut ids = Vec::new();
+    for key in store.list_api_keys().await? {
+        if let Some(name) = legacy_name {
+            if key.label == format!("{name} (iroh tunnel)") {
+                let timestamp = time::OffsetDateTime::parse(
+                    &key.created_at,
+                    &time::format_description::well_known::Rfc3339,
+                )?;
+                if timestamp.unix_timestamp().abs_diff(paired_at) <= 30 {
+                    ids.push(key.id);
+                }
+            }
+        } else if key.label == label {
+            ids.push(key.id);
+        }
+    }
+    if legacy_name.is_some() {
+        anyhow::ensure!(
+            ids.len() == 1,
+            "cannot uniquely identify the legacy phone credential"
+        );
+    }
+    for id in ids {
+        store.revoke_api_key(id).await?;
+    }
+    Ok(())
+}
+
 async fn create_api_key(label: &str, scopes_str: Option<String>) -> Result<()> {
     let data_dir = moltis_config::data_dir();
     let db_path = data_dir.join("moltis.db");
@@ -306,6 +367,51 @@ async fn create_api_key(label: &str, scopes_str: Option<String>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{extract_pasted_callback_code, reset_password_success_lines};
+
+    #[tokio::test]
+    async fn phone_revocation_is_scoped_and_retryable() -> anyhow::Result<()> {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await?;
+        let store =
+            moltis_gateway::auth::CredentialStore::with_config(pool, &Default::default()).await?;
+        let id = "a".repeat(64);
+        let (_, phone) = store.create_api_key(&format!("iroh:{id}"), None).await?;
+        let (_, other) = store.create_api_key("another device", None).await?;
+        for _ in 0..2 {
+            super::revoke_tunnel_key(&store, &id, None, 100).await?;
+            assert!(store.verify_api_key(&phone).await?.is_none());
+            assert!(store.verify_api_key(&other).await?.is_some());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn phone_revocation_is_scoped_and_retryable_for_legacy_pairs() -> anyhow::Result<()> {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await?;
+        let store =
+            moltis_gateway::auth::CredentialStore::with_config(pool, &Default::default()).await?;
+        let id = "b".repeat(64);
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let label = "Phone (iroh tunnel)";
+        let (_, first) = store.create_api_key(label, None).await?;
+        let (second_id, second) = store.create_api_key(label, None).await?;
+        assert!(
+            super::revoke_tunnel_key(&store, &id, Some("Phone"), now)
+                .await
+                .is_err()
+        );
+        assert!(store.verify_api_key(&first).await?.is_some());
+        assert!(store.verify_api_key(&second).await?.is_some());
+        store.revoke_api_key(second_id).await?;
+        assert!(
+            super::revoke_tunnel_key(&store, &id, Some("Phone"), now - 90)
+                .await
+                .is_err()
+        );
+        assert!(store.verify_api_key(&first).await?.is_some());
+        super::revoke_tunnel_key(&store, &id, Some("Phone"), now).await?;
+        assert!(store.verify_api_key(&first).await?.is_none());
+        Ok(())
+    }
 
     #[test]
     fn reset_password_message_describes_disabled_auth_state() {

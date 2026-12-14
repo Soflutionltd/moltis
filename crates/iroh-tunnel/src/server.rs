@@ -30,6 +30,10 @@ pub struct PairedDevice {
     pub id: String,
     pub name: String,
     pub paired_at: u64,
+    #[serde(default)]
+    pub blocked: bool,
+    #[serde(default)]
+    pub issued: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -83,8 +87,38 @@ impl ServerFiles {
         store::write_json(&self.devices(), &devices, "paired devices")
     }
 
+    fn mutation_lock(&self) -> Result<std::fs::File> {
+        let path = self.dir.join("pairing.lock");
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+            .map_err(net)?;
+        file.try_lock().map_err(net)?;
+        Ok(file)
+    }
+
+    /// Keep a blocked record on failure so another attempt can finish the cleanup.
+    pub async fn revoke_with_key(&self, id: &str, issuer: Option<&KeyIssuer>) -> Result<bool> {
+        let _lock = self.mutation_lock()?;
+        let mut devices = self.devices_list()?;
+        let Some(index) = devices.iter().position(|device| device.id == id) else {
+            return Ok(false);
+        };
+        devices[index].blocked = true;
+        self.save_devices(&devices)?;
+        let device = &devices[index];
+        if device.issued != Some(false) {
+            let issuer = issuer
+                .ok_or_else(|| Error::Network("gateway required to revoke phone key".into()))?;
+            issuer.revoke(device).await?;
+        }
+        self.revoke(id)
+    }
+
     /// Removes a paired device. Returns whether it was known.
-    pub fn revoke(&self, id: &str) -> Result<bool> {
+    fn revoke(&self, id: &str) -> Result<bool> {
         let mut devices = self.devices_list()?;
         let before = devices.len();
         devices.retain(|device| device.id != id);
@@ -93,7 +127,10 @@ impl ServerFiles {
     }
 
     fn is_paired(&self, id: &str) -> Result<bool> {
-        Ok(self.devices_list()?.iter().any(|device| device.id == id))
+        Ok(self
+            .devices_list()?
+            .iter()
+            .any(|device| device.id == id && !device.blocked))
     }
 
     /// Creates a one-time pairing code valid for `ttl`.
@@ -133,7 +170,7 @@ impl ServerFiles {
 
     /// Checks a pairing token and records the device on success. The code is
     /// single use: it is deleted once a device pairs with it.
-    fn redeem(&self, token: &str, device_id: &str, device_name: &str) -> Result<()> {
+    fn redeem(&self, token: &str, device_id: &str, device_name: &str, issued: bool) -> Result<()> {
         let pending: PendingPairing = store::read_json(&self.pairing(), "pairing code")?
             .ok_or_else(|| Error::PairingRefused("no pairing code is active".into()))?;
         if pending.expires_at < now_secs() {
@@ -150,6 +187,8 @@ impl ServerFiles {
             id: device_id.into(),
             name: sanitize_name(device_name),
             paired_at: now_secs(),
+            blocked: false,
+            issued: Some(issued),
         });
         self.save_devices(&devices)
     }
@@ -163,13 +202,35 @@ pub struct KeyIssuer {
 }
 
 impl KeyIssuer {
-    async fn issue(&self, device_name: &str) -> Result<String> {
+    async fn revoke(&self, device: &PairedDevice) -> Result<()> {
+        let mut command = tokio::process::Command::new(&self.moltis_bin);
+        command.args([
+            "auth",
+            "revoke-tunnel-key",
+            "--device",
+            &device.id,
+            "--paired-at",
+            &device.paired_at.to_string(),
+        ]);
+        if device.issued.is_none() {
+            command.arg(format!("--legacy-name={}", device.name));
+        }
+        let status = command.kill_on_drop(true).status().await.map_err(net)?;
+        if !status.success() {
+            return Err(Error::Network(
+                "phone blocked, key revocation failed".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn issue(&self, device_id: &str) -> Result<String> {
         let output = tokio::process::Command::new(&self.moltis_bin)
             .args([
                 "auth",
                 "create-api-key",
                 "--label",
-                &format!("{device_name} (iroh tunnel)"),
+                &format!("iroh:{device_id}"),
                 "--scopes",
                 "operator.read,operator.write",
             ])
@@ -289,9 +350,24 @@ async fn pair_exchange(
         what: "pairing request",
         source,
     })?;
-    files.redeem(&request.token, device_id, &request.device_name)?;
+    let _lock = files.mutation_lock()?;
+    if files
+        .devices_list()?
+        .iter()
+        .any(|device| device.id == device_id)
+    {
+        return Err(Error::PairingRefused(
+            "remove the existing pairing before reconnecting".into(),
+        ));
+    }
+    files.redeem(
+        &request.token,
+        device_id,
+        &request.device_name,
+        issuer.is_some(),
+    )?;
     match issuer {
-        Some(issuer) => Ok(Some(issuer.issue(&request.device_name).await?)),
+        Some(issuer) => Ok(Some(issuer.issue(device_id).await?)),
         None => Ok(None),
     }
 }
@@ -312,7 +388,21 @@ async fn handle_tunnel(files: &ServerFiles, conn: Connection, target: SocketAddr
         },
     }
     info!(%device_id, "device connected");
-    while let Ok((send, recv)) = conn.accept_bi().await {
+    let mut check = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        let (send, recv) = tokio::select! {
+            _ = check.tick() => {
+                if !matches!(files.is_paired(&device_id), Ok(true)) {
+                    conn.close(VarInt::from_u32(1), b"device removed");
+                    break;
+                }
+                continue;
+            }
+            stream = conn.accept_bi() => match stream {
+                Ok(pair) => pair,
+                Err(_) => break,
+            }
+        };
         tokio::spawn(async move {
             match TcpStream::connect(target).await {
                 Ok(tcp) => pipe(tcp, send, recv).await,
@@ -375,12 +465,28 @@ mod tests {
         let files = ServerFiles::new(dir.path());
         let payload = files.create_pairing("Mac", "https", Some(b"der"), DEFAULT_PAIRING_TTL)?;
         assert!(payload.ca_der.is_some());
-        assert!(files.redeem("wrong", "dev1", "Phone").is_err());
-        files.redeem(&payload.token, "dev1", "Phone")?;
+        assert!(files.redeem("wrong", "dev1", "Phone", false).is_err());
+        files.redeem(&payload.token, "dev1", "Phone", false)?;
         assert!(files.is_paired("dev1")?);
-        assert!(files.redeem(&payload.token, "dev2", "Other").is_err());
+        assert!(
+            files
+                .redeem(&payload.token, "dev2", "Other", false)
+                .is_err()
+        );
         assert!(files.revoke("dev1")?);
         assert!(!files.is_paired("dev1")?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_revocation_blocks_the_phone_and_allows_retry() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let files = ServerFiles::new(dir.path());
+        let code = files.create_pairing("Mac", "https", None, DEFAULT_PAIRING_TTL)?;
+        files.redeem(&code.token, "dev1", "Phone", true)?;
+        assert!(files.revoke_with_key("dev1", None).await.is_err());
+        assert!(!files.is_paired("dev1")?);
+        assert!(files.devices_list()?[0].blocked);
         Ok(())
     }
 
@@ -400,7 +506,11 @@ mod tests {
             },
             "pairing code",
         )?;
-        assert!(files.redeem(&payload.token, "dev1", "Phone").is_err());
+        assert!(
+            files
+                .redeem(&payload.token, "dev1", "Phone", false)
+                .is_err()
+        );
         Ok(())
     }
 
