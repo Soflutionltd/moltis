@@ -252,7 +252,16 @@ pub fn supports_vision_for_model(model_id: &str) -> bool {
     if id.starts_with("glm-5.3-flash") {
         return true;
     }
-    if id.starts_with("deepseek-v4-pro") {
+    let lower = id.to_ascii_lowercase();
+    if [
+        "deepseek-v4-pro",
+        "deepseek-flash",
+        "deepseek-v4-flash",
+        "deepseek-v4.1-flash",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+    {
         return false;
     }
     if id.starts_with("MiniMax-M2.7") {
@@ -467,10 +476,19 @@ mod tests {
             assert!(capabilities.reasoning, "{model}");
             assert!(capabilities.tools, "{model}");
         }
-        for model in ["deepseek-flash", "glm-5.3-flash", "glm-5.3-flashx"] {
+        for model in ["glm-5.3-flash", "glm-5.3-flashx"] {
             assert!(supports_vision_for_model(model), "{model}");
         }
-        for model in ["deepseek-v4-pro", "glm-5.3", "glm-5.2", "glm-4.5-flash"] {
+        for model in [
+            "deepseek-flash",
+            "deepseek::deepseek-flash-preview",
+            "deepseek-v4-flash",
+            "deepseek-ai/DeepSeek-V4.1-Flash",
+            "deepseek-v4-pro",
+            "glm-5.3",
+            "glm-5.2",
+            "glm-4.5-flash",
+        ] {
             assert!(!supports_vision_for_model(model), "{model}");
         }
     }
