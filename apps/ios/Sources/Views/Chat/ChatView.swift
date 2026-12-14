@@ -35,7 +35,7 @@ struct ChatView: View {
                             Text(thinkingText)
                                 .font(.caption)
                                 .italic()
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(.secondary)
                                 .lineLimit(2)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 4)
@@ -296,7 +296,11 @@ struct ChatView: View {
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: 20) {
+                    if chatStore.messages.isEmpty {
+                        emptyState
+                    }
+
                     ForEach(chatStore.messages) { message in
                         MessageBubble(
                             message: message,
@@ -306,11 +310,17 @@ struct ChatView: View {
                     }
 
                     if chatStore.isStreaming && chatStore.messages.last?.isStreaming != true {
-                        StreamingIndicator()
+                        HStack(alignment: .top, spacing: 10) {
+                            NexaMascot(size: 26, isThinking: true)
+                            StreamingIndicator()
+                                .frame(height: 22)
+                                .padding(.top, 10)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(
@@ -332,6 +342,18 @@ struct ChatView: View {
         }
     }
 
+    /// A new conversation: the mascot alone, waiting for the first message.
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            NexaMascot(size: 64)
+            Text("How can I help?")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.primary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 120)
+    }
+
     // MARK: - Input bar
 
     private var inputBar: some View {
@@ -342,7 +364,7 @@ struct ChatView: View {
         let canSend = !trimmedDraft.isEmpty
 
         return HStack(spacing: 8) {
-            TextField("Message...", text: $chatStore.draftMessage, axis: .vertical)
+            TextField("Message", text: $chatStore.draftMessage, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...5)
                 .focused($isInputFocused)
@@ -361,9 +383,9 @@ struct ChatView: View {
                 } label: {
                     Image(systemName: "stop.fill")
                         .font(.headline.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color(uiColor: .systemBackground))
                         .frame(width: controlSize, height: controlSize)
-                        .background(Color.red)
+                        .background(Color.primary)
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -375,7 +397,7 @@ struct ChatView: View {
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(canSend ? .white : .secondary)
                         .frame(width: controlSize, height: controlSize)
-                        .background(canSend ? Color.blue : Color(uiColor: .systemGray5))
+                        .background(canSend ? Color.accentColor : Color(uiColor: .systemGray5))
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
