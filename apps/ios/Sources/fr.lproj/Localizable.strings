@@ -16,3 +16,8 @@
 "How can I help?" = "Comment puis-je t’aider ?";
 "Message" = "Message";
 "Share Location with Nexa" = "Partager ma position avec Nexa";
+"Disconnected" = "Hors ligne";
+"Reconnect from Settings or restart Nexa." = "Reconnecte-toi dans Réglages ou relance Nexa.";
+"Cancel" = "Annuler";
+"Choose model" = "Choisir un modèle";
+"Provider and model" = "Service et modèle";

@@ -5,17 +5,17 @@ struct ContentView: View {
     @EnvironmentObject var authManager: AuthManager
 
     var body: some View {
-        ChatView()
-            .environmentObject(connectionStore.chatStore)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if !connectionStore.state.isConnected {
-                    connectionBanner
-                        .padding(.horizontal, 12)
-                        .padding(.top, 6)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
+        VStack(spacing: 0) {
+            if !connectionStore.state.isConnected {
+                connectionBanner
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
-            .animation(.easeInOut(duration: 0.2), value: connectionStore.state.isConnected)
+            ChatView()
+                .environmentObject(connectionStore.chatStore)
+        }
+        .animation(.easeInOut(duration: 0.2), value: connectionStore.state.isConnected)
     }
 
     private var connectionBanner: some View {
@@ -65,7 +65,7 @@ struct ContentView: View {
         case .error(let message):
             return ("Connection error", message, .red)
         case .disconnected:
-            return ("Disconnected", "Reconnect from Settings or restart Nexa.", .secondary)
+            return (String(localized: "Disconnected"), String(localized: "Reconnect from Settings or restart Nexa."), .secondary)
         case .connected:
             return ("Connected", "Connected to server.", .green)
         }

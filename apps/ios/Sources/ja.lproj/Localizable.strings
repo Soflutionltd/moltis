@@ -16,3 +16,8 @@
 "How can I help?" = "何をお手伝いしましょうか？";
 "Message" = "メッセージ";
 "Share Location with Nexa" = "Nexa と位置情報を共有";
+"Disconnected" = "オフライン";
+"Reconnect from Settings or restart Nexa." = "設定から再接続するか Nexa を再起動してください。";
+"Cancel" = "キャンセル";
+"Choose model" = "モデルを選択";
+"Provider and model" = "プロバイダーとモデル";

@@ -156,7 +156,7 @@ struct ChatView: View {
             }
             return (selectedId, "Current model")
         }
-        return ("Choose model", "Provider and model")
+        return (String(localized: "Choose model"), String(localized: "Provider and model"))
     }
 
     private var selectedModel: ModelInfo? {
@@ -361,7 +361,7 @@ struct ChatView: View {
         let trimmedDraft = chatStore.draftMessage.trimmingCharacters(
             in: .whitespacesAndNewlines
         )
-        let canSend = !trimmedDraft.isEmpty
+        let canSend = connectionStore.state.isConnected && !trimmedDraft.isEmpty
 
         return HStack(spacing: 8) {
             TextField("Message", text: $chatStore.draftMessage, axis: .vertical)
@@ -374,6 +374,7 @@ struct ChatView: View {
                 .background(.quaternary.opacity(0.45))
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .onSubmit {
+                    guard canSend, !chatStore.isStreaming else { return }
                     Task { await chatStore.sendMessage() }
                 }
 

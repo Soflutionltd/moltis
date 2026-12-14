@@ -16,3 +16,8 @@
 "How can I help?" = "무엇을 도와드릴까요?";
 "Message" = "메시지";
 "Share Location with Nexa" = "Nexa와 위치 공유";
+"Disconnected" = "오프라인";
+"Reconnect from Settings or restart Nexa." = "설정에서 다시 연결하거나 Nexa를 재시작하세요.";
+"Cancel" = "취소";
+"Choose model" = "모델 선택";
+"Provider and model" = "제공자 및 모델";
