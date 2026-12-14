@@ -90,6 +90,14 @@ fn check_redirect_uri(uri: &str) -> Result<String, String> {
     Ok(url.to_string())
 }
 
+/// Whether `mcp.list` holds a server called `name`.
+pub(crate) fn has_server(servers: &Value, name: &str) -> bool {
+    servers.as_array().is_some_and(|list| {
+        list.iter()
+            .any(|status| status.get("name").and_then(Value::as_str) == Some(name))
+    })
+}
+
 /// Whether a server listed by `mcp.list` is an online one (not a local command).
 pub(crate) fn is_remote(status: &Value) -> bool {
     matches!(
@@ -108,12 +116,28 @@ pub(super) fn register(reg: &mut MethodRegistry) {
                 moltis_common::ssrf::ssrf_check(&server.url, &[])
                     .await
                     .map_err(|e| ErrorShape::new(error_codes::INVALID_REQUEST, e.to_string()))?;
-                ctx.state
-                    .services
-                    .mcp
-                    .add(server.add_params())
-                    .await
-                    .map_err(ErrorShape::from)
+                let mcp = &ctx.state.services.mcp;
+                let servers = mcp.list().await.map_err(ErrorShape::from)?;
+                if has_server(&servers, &server.name) {
+                    return Err(ErrorShape::new(
+                        error_codes::INVALID_REQUEST,
+                        format!("a tool named '{}' is already connected", server.name),
+                    ));
+                }
+                match mcp.add(server.add_params()).await {
+                    Ok(answer) => Ok(answer),
+                    Err(error) => {
+                        // The registry keeps a server whose first start failed;
+                        // from an app, that is only a broken entry to clean up.
+                        let servers = mcp.list().await.map_err(ErrorShape::from)?;
+                        if has_server(&servers, &server.name) {
+                            mcp.remove(serde_json::json!({ "name": server.name }))
+                                .await
+                                .map_err(ErrorShape::from)?;
+                        }
+                        Err(ErrorShape::from(error))
+                    },
+                }
             })
         }),
     );
@@ -190,7 +214,7 @@ pub(super) fn register(reg: &mut MethodRegistry) {
 mod tests {
     use serde_json::json;
 
-    use super::{RemoteServer, is_remote};
+    use super::{RemoteServer, has_server, is_remote};
 
     #[test]
     fn online_servers_are_accepted() {
@@ -249,6 +273,14 @@ mod tests {
             assert!(params.get(key).is_none(), "{key} leaked");
         }
         assert_eq!(params["transport"], "streamable-http");
+    }
+
+    #[test]
+    fn taken_names_are_found() {
+        let servers = json!([{ "name": "notion" }, { "name": "linear" }]);
+        assert!(has_server(&servers, "linear"));
+        assert!(!has_server(&servers, "canva"));
+        assert!(!has_server(&json!({}), "canva"));
     }
 
     #[test]
