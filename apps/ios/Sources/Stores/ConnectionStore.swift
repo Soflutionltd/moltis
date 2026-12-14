@@ -194,7 +194,8 @@ final class ConnectionStore: ObservableObject {
             let response = try await wsClient.send(method: "agent.identity.get")
             if let payload = response.payload,
                let dict = payload.value as? [String: Any] {
-                agentName = dict["name"] as? String
+                let name = dict["name"] as? String
+                agentName = name?.lowercased() == "moltis" ? "Nexa" : name
                 agentEmoji = dict["emoji"] as? String
             }
         } catch {
@@ -222,11 +223,11 @@ final class ConnectionStore: ObservableObject {
         }
 
         if error.localizedDescription.lowercased().contains("protocol mismatch") {
-            return "Client/server protocol mismatch. Update the iOS app and restart the Moltis gateway."
+            return "Client/server protocol mismatch. Update the iOS app and restart the Nexa gateway."
         }
 
         if isCertificateTrustError(nsError) {
-            return "TLS certificate is not trusted yet. Download and trust the Moltis Local CA for this server."
+            return "TLS certificate is not trusted yet. Download and trust the local CA certificate for this server."
         }
 
         if isSocketNotConnectedError(nsError) {

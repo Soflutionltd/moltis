@@ -35,7 +35,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(MOLTIS_BUNDLE_ID:default=org.moltis.ios)"
-        INFOPLIST_KEY_NSCameraUsageDescription: "Moltis uses the camera to scan the pairing code of your gateway."
+        INFOPLIST_KEY_NSCameraUsageDescription: "Nexa uses the camera to scan the pairing code of your gateway."
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Tunnel/Moltis-Bridging-Header.h
         LIBRARY_SEARCH_PATHS: "$(SRCROOT)/build/rust/$(PLATFORM_NAME)"
         OTHER_LDFLAGS: "-lmoltis_iroh_tunnel_ffi -framework SystemConfiguration -framework Security"

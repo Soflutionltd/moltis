@@ -684,7 +684,7 @@ final class AuthManager: ObservableObject {
         request.timeoutInterval = 10
 
         let body: [String: Any] = [
-            "label": "Moltis iOS (\(UIDevice.current.name))",
+            "label": "Nexa iOS (\(UIDevice.current.name))",
             "scopes": ["operator.read", "operator.write"]
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)

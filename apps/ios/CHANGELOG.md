@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Show Nexa and its mascot on the Home Screen, in pairing and during conversations.
+
 ### Added
 
 - Initial iOS app with full chat, session management, and Live Activities

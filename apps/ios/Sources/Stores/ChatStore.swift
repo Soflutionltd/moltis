@@ -36,7 +36,7 @@ final class ChatStore: ObservableObject {
         messages.append(userMessage)
 
         // Start Live Activity
-        let agentName = connectionStore?.agentName ?? "Moltis"
+        let agentName = connectionStore?.agentName ?? "Nexa"
         liveActivityManager.startActivity(agentName: agentName, userMessage: text)
 
         // Send via WebSocket

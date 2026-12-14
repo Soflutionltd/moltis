@@ -19,7 +19,7 @@ struct PairingScannerView: View {
                     ContentUnavailableView(
                         "Camera unavailable",
                         systemImage: "camera.fill",
-                        description: Text("Allow camera access for Moltis in Settings to scan the pairing code.")
+                        description: Text("Allow camera access for Nexa in Settings to scan the pairing code.")
                     )
                 }
             }
