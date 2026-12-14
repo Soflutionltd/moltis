@@ -15,7 +15,7 @@ use {
 #[derive(Parser)]
 #[command(
     name = "moltis-tunnel",
-    about = "Peer-to-peer tunnel for the Moltis mobile apps"
+    about = "Peer-to-peer tunnel for the Nexa mobile apps"
 )]
 struct Cli {
     /// Directory holding the tunnel identity and the paired devices.
@@ -40,7 +40,7 @@ enum Command {
     /// Create a one-time pairing code and print it as a QR code.
     Pair {
         /// Name shown on the phone.
-        #[arg(long, default_value = "Moltis")]
+        #[arg(long, default_value = "Nexa")]
         name: String,
         /// Gateway CA certificate (PEM) the app should trust. Omit for plain HTTP.
         #[arg(long)]
