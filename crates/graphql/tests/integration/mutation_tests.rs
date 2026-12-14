@@ -357,3 +357,26 @@ async fn hooks_mutation_requires_admin_scope() {
         admin_res.errors
     );
 }
+
+#[tokio::test]
+async fn validation_maps_the_service_verdict_to_ok() -> Result<(), serde_json::Error> {
+    for valid in [true, false] {
+        let mock = MockDispatch::new();
+        mock.set_response(
+            "providers.validate_key",
+            json!({"valid": valid, "models": []}),
+        );
+        let (schema, _) = build_test_schema(mock);
+        let res = schema
+            .execute(authed_request(
+                r#"mutation { providers { validateKey(input: {provider: "deepseek"}) { ok } } }"#,
+            ))
+            .await;
+        assert!(res.errors.is_empty(), "{:?}", res.errors);
+        assert_eq!(
+            res.data.into_json()?["providers"]["validateKey"]["ok"],
+            valid
+        );
+    }
+    Ok(())
+}

@@ -750,7 +750,14 @@ impl ProviderMutation {
 
     async fn validate_key(&self, ctx: &Context<'_>, input: Json) -> Result<BoolResult> {
         let s = services!(ctx);
-        from_service(s.provider_setup.validate_key(input.0).await)
+        #[derive(serde::Deserialize)]
+        struct Validation {
+            valid: bool,
+        }
+        let validation: Validation = from_service(s.provider_setup.validate_key(input.0).await)?;
+        Ok(BoolResult {
+            ok: validation.valid,
+        })
     }
 
     async fn save_model(&self, ctx: &Context<'_>, input: Json) -> Result<BoolResult> {
