@@ -156,7 +156,7 @@ full = ["portable", "zvec"]
 llm-compaction = ["moltis-gateway/llm-compaction"]
 # Shared agent services. The Mac app supplies its own UI and tools.
 portable = ["agent-services", "bundled-skills", "web-ui"]
-nexa-native = ["agent-services", "moltis-httpd/native-api"]
+nexa-native = ["agent-services", "moltis-httpd/native-api", "moltis-oauth/nexa-keychain"]
 agent-services = [
   "acp",
   "agent",
