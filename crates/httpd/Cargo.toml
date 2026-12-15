@@ -116,7 +116,9 @@ tls = ["dep:moltis-tls", "dep:rustls", "moltis-gateway/tls"]
 trusted-network = ["moltis-gateway/trusted-network"]
 vault = ["dep:moltis-vault", "moltis-gateway/vault"]
 voice = ["moltis-gateway/voice"]
-web-ui = ["moltis-gateway/web-ui"]
+auth-gate = []
+native-api = ["auth-gate", "graphql"]
+web-ui = ["auth-gate", "moltis-gateway/web-ui"]
 
 [dev-dependencies]
 moltis-client               = { workspace = true }

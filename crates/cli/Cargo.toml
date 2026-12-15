@@ -154,10 +154,12 @@ bundled-skills = ["moltis-gateway/bundled-skills", "moltis-web?/bundled-skills"]
 default = ["full"]
 full = ["portable", "zvec"]
 llm-compaction = ["moltis-gateway/llm-compaction"]
-portable = [
+# Shared agent services. The Mac app supplies its own UI and tools.
+portable = ["agent-services", "bundled-skills", "web-ui"]
+nexa-native = ["agent-services", "moltis-httpd/native-api"]
+agent-services = [
   "acp",
   "agent",
-  "bundled-skills",
   "caldav",
   "claude-import",
   "cloudflare-tunnel",
@@ -219,7 +221,6 @@ portable = [
   "vercel-sandbox",
   "voice",
   "wasm",
-  "web-ui",
   "whatsapp",
 ]
 # Minimal build for memory-constrained devices (Raspberry Pi, etc.).

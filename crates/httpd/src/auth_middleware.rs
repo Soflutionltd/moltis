@@ -7,11 +7,11 @@ use axum::{
     response::{IntoResponse, Json},
 };
 
-#[cfg(all(feature = "vault", not(feature = "web-ui")))]
+#[cfg(all(feature = "vault", not(feature = "auth-gate")))]
 use axum::extract::State;
-#[cfg(feature = "web-ui")]
+#[cfg(feature = "auth-gate")]
 use axum::{extract::State, response::Redirect};
-#[cfg(feature = "web-ui")]
+#[cfg(feature = "auth-gate")]
 use tracing::{debug, warn};
 
 use {
@@ -24,9 +24,9 @@ use {
 
 /// Session cookie name.
 pub const SESSION_COOKIE: &str = "moltis_session";
-#[cfg(feature = "web-ui")]
+#[cfg(feature = "auth-gate")]
 const AUTH_SETUP_REQUIRED: &str = "AUTH_SETUP_REQUIRED";
-#[cfg(feature = "web-ui")]
+#[cfg(feature = "auth-gate")]
 const AUTH_NOT_AUTHENTICATED: &str = "AUTH_NOT_AUTHENTICATED";
 
 // ── AuthResult — single source of truth for auth decisions ──────────────────
@@ -100,7 +100,7 @@ pub async fn check_auth(
 
 /// Resolve caller [`AuthIdentity`] from request extensions (inserted by
 /// `auth_gate`) or fall back to [`check_auth`] in headless builds where
-/// `auth_gate` (`web-ui`) is not mounted.
+/// `auth_gate` (`auth-gate`) is not mounted.
 ///
 /// Returns `Ok(Some(identity))` when authenticated, `Ok(None)` when no
 /// credential store is configured, or `Err(())` when authentication fails.
@@ -136,7 +136,7 @@ pub(crate) async fn resolve_request_identity(
 ///
 /// Public paths (assets, auth endpoints, health, etc.) are allowed through
 /// without authentication. Everything else goes through [`check_auth()`].
-#[cfg(feature = "web-ui")]
+#[cfg(feature = "auth-gate")]
 pub async fn auth_gate(
     State(state): State<super::server::AppState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -177,7 +177,10 @@ pub async fn auth_gate(
             next.run(request).await
         },
         AuthResult::SetupRequired => {
-            if path.starts_with("/api/") || path.starts_with("/ws/") {
+            if cfg!(not(feature = "web-ui"))
+                || path.starts_with("/api/")
+                || path.starts_with("/ws/")
+            {
                 if path.starts_with("/ws/") {
                     warn!(
                         path,
@@ -223,7 +226,7 @@ pub async fn auth_gate(
             // During onboarding, local requests may lack a valid session
             // cookie (e.g. STT test button uses HTTP fetch, not WS).
             // Allow only the paths the wizard needs — not all of /api/*.
-            if is_local && is_onboarding_bypass_path(path) {
+            if cfg!(feature = "web-ui") && is_local && is_onboarding_bypass_path(path) {
                 let onboarded = state
                     .gateway
                     .services
@@ -243,7 +246,10 @@ pub async fn auth_gate(
                 }
             }
 
-            if path.starts_with("/api/") || path.starts_with("/ws/") {
+            if cfg!(not(feature = "web-ui"))
+                || path.starts_with("/api/")
+                || path.starts_with("/ws/")
+            {
                 if path.starts_with("/ws/") {
                     let has_bearer = bearer_token(request.headers()).is_some();
                     let has_session_cookie = cookie_header(request.headers())
@@ -291,7 +297,7 @@ pub(crate) fn is_slack_callback_path(path: &str) -> bool {
 }
 
 /// Paths that never require authentication.
-#[cfg(feature = "web-ui")]
+#[cfg(feature = "auth-gate")]
 fn is_public_path(path: &str) -> bool {
     matches!(
         path,
@@ -338,7 +344,7 @@ fn is_public_path(path: &str) -> bool {
 ///
 /// Kept narrow so that privileged endpoints like `/api/config` or
 /// `/api/restart` are never reachable without credentials.
-#[cfg(feature = "web-ui")]
+#[cfg(feature = "auth-gate")]
 fn is_onboarding_bypass_path(path: &str) -> bool {
     path.starts_with("/api/sessions/")  // STT upload / media
         || path.starts_with("/api/bootstrap")
@@ -680,7 +686,7 @@ mod tests {
         ));
     }
 
-    #[cfg(all(feature = "slack", feature = "web-ui"))]
+    #[cfg(all(feature = "slack", feature = "auth-gate"))]
     #[test]
     fn slack_callback_paths_bypass_gateway_auth_but_nothing_else_does() {
         // Slack cannot present a Moltis session; these three verify Slack's
@@ -716,7 +722,7 @@ mod tests {
         ));
     }
 
-    #[cfg(all(feature = "slack", feature = "web-ui"))]
+    #[cfg(all(feature = "slack", feature = "auth-gate"))]
     #[tokio::test]
     async fn composed_router_bypasses_auth_only_for_hmac_verified_slack_callbacks()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -880,31 +886,31 @@ mod tests {
         assert_eq!(parse_cookie("", "moltis_session"), None);
     }
 
-    #[cfg(feature = "web-ui")]
+    #[cfg(feature = "auth-gate")]
     #[test]
     fn terminal_ws_path_is_not_public() {
         assert!(!is_public_path("/api/terminal/ws"));
     }
 
-    #[cfg(feature = "web-ui")]
+    #[cfg(feature = "auth-gate")]
     #[test]
     fn chat_ws_path_is_not_public() {
         assert!(!is_public_path("/ws/chat"));
     }
 
-    #[cfg(feature = "web-ui")]
+    #[cfg(feature = "auth-gate")]
     #[test]
     fn graphql_paths_are_not_public() {
         assert!(!is_public_path("/graphql"));
     }
 
-    #[cfg(feature = "web-ui")]
+    #[cfg(feature = "auth-gate")]
     #[test]
     fn public_identity_path_is_public() {
         assert!(is_public_path("/api/public/identity"));
     }
 
-    #[cfg(feature = "web-ui")]
+    #[cfg(feature = "auth-gate")]
     #[test]
     fn offline_fallback_is_public() {
         assert!(is_public_path("/offline.html"));

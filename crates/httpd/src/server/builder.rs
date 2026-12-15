@@ -282,9 +282,8 @@ pub fn finalize_gateway_app(
 ) -> Router {
     let cors = build_cors_layer();
     // Auth gate covers the entire router -- public paths are exempted inside
-    // `is_public_path()`.  Only compiled when the web-ui feature is enabled
-    // (matches the old architecture where auth_gate was global).
-    #[cfg(feature = "web-ui")]
+    // `is_public_path()`. Both native and web clients require this guard.
+    #[cfg(feature = "auth-gate")]
     let router = router.layer(axum::middleware::from_fn_with_state(
         app_state.clone(),
         crate::auth_middleware::auth_gate,

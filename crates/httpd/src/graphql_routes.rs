@@ -7,13 +7,12 @@
 use std::{net::SocketAddr, sync::Arc};
 
 use {
-    async_graphql::http::{GraphiQLPlugin, GraphiQLSource},
     async_trait::async_trait,
     axum::{
         Extension, Json,
         extract::{ConnectInfo, FromRequestParts, Request, State, WebSocketUpgrade},
         http::{HeaderMap, StatusCode, header},
-        response::{Html, IntoResponse, Response},
+        response::{IntoResponse, Response},
     },
     serde_json::Value,
 };
@@ -407,7 +406,18 @@ fn graphql_ws_response(
         .into_response()
 }
 
+#[cfg(all(feature = "native-api", not(feature = "web-ui")))]
 fn graphiql_response() -> Response {
+    StatusCode::METHOD_NOT_ALLOWED.into_response()
+}
+
+#[cfg(any(not(feature = "native-api"), feature = "web-ui"))]
+fn graphiql_response() -> Response {
+    use {
+        async_graphql::http::{GraphiQLPlugin, GraphiQLSource},
+        axum::response::Html,
+    };
+
     let asset_guard_plugin = GraphiQLPlugin {
         name: "MoltisGraphiQLAssetGuard",
         constructor: "",
@@ -515,6 +525,12 @@ fn is_websocket_upgrade_request(headers: &HeaderMap) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(feature = "native-api", not(feature = "web-ui")))]
+    #[test]
+    fn native_api_does_not_render_a_browser_console() {
+        assert_eq!(graphiql_response().status(), StatusCode::METHOD_NOT_ALLOWED);
+    }
 
     #[test]
     fn api_key_identity_preserves_scoped_permissions() {

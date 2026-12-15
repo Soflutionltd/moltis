@@ -350,6 +350,9 @@ fn command_starts_gateway(command: Option<&Commands>) -> bool {
 
 /// `server.open_browser` override from `--open-browser` / `--no-open-browser`.
 fn open_browser_override(cli: &Cli) -> Option<moltis_config::OpenBrowser> {
+    if cfg!(all(feature = "nexa-native", not(feature = "web-ui"))) {
+        return Some(moltis_config::OpenBrowser::Never);
+    }
     match (cli.open_browser, cli.no_open_browser) {
         (true, _) => Some(moltis_config::OpenBrowser::Always),
         (_, true) => Some(moltis_config::OpenBrowser::Never),
@@ -552,7 +555,10 @@ async fn main() -> anyhow::Result<()> {
             let _ = &tailscale_opts; // suppress unused warning when feature disabled
             #[cfg(feature = "web-ui")]
             let extra_routes: Option<moltis_httpd::RouteEnhancer> = Some(moltis_web::web_routes);
-            #[cfg(not(feature = "web-ui"))]
+            #[cfg(all(feature = "nexa-native", not(feature = "web-ui")))]
+            let extra_routes: Option<moltis_httpd::RouteEnhancer> =
+                Some(moltis_httpd::native::routes);
+            #[cfg(not(any(feature = "web-ui", feature = "nexa-native")))]
             let extra_routes: Option<moltis_httpd::RouteEnhancer> = None;
 
             moltis_httpd::start_gateway(
