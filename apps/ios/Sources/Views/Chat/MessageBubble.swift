@@ -25,24 +25,25 @@ struct MessageBubble: View {
 
     private var isUser: Bool { message.role == .user }
 
-    /// A quiet line under each reply: the model, the tokens it used and how
-    /// long it took, like "deepseek-flash · 1,204 tokens · 3.2 s".
-    private var metadataText: String? {
-        guard message.role == .assistant, !message.isStreaming else { return nil }
-        var parts: [String] = []
-        if let model = message.model, !model.isEmpty {
-            parts.append(model)
+    /// Keep the original text for storage and omit the former signature when displaying replies.
+    private var replyText: String {
+        guard message.text.unicodeScalars.contains("\u{1F6F0}") else { return message.text }
+        var result = ""
+        var afterBadge = false
+        for character in message.text {
+            if character.unicodeScalars.first == "\u{1F6F0}" {
+                afterBadge = true
+                continue
+            }
+            if afterBadge {
+                afterBadge = false
+                if character == " " && (result.isEmpty || result.last == " " || result.last == "\n") { continue }
+                if result.last == " " && "\n.,!?".contains(character) { result.removeLast() }
+            }
+            result.append(character)
         }
-        let tokens = (message.inputTokens ?? 0) + (message.outputTokens ?? 0)
-        if message.inputTokens != nil || message.outputTokens != nil {
-            let count = tokens.formatted(.number)
-            parts.append(tokens == 1 ? "\(count) token" : "\(count) tokens")
-        }
-        if let ms = message.durationMs, ms > 0 {
-            let seconds = Double(ms) / 1000
-            parts.append(seconds.formatted(.number.precision(.fractionLength(1))) + " s")
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
+        if afterBadge && result.last == " " { result.removeLast() }
+        return result
     }
 
     var body: some View {
@@ -113,30 +114,21 @@ struct MessageBubble: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    /// The agent's reply: no bubble, the mascot beside it and a quiet line
-    /// of details under it.
+    /// Only the mascot and the reply belong in the conversation.
     private var assistantReply: some View {
         HStack(alignment: .top, spacing: 10) {
             NexaMascot(size: 26, isThinking: message.isStreaming)
                 .accessibilityLabel(agentName ?? message.role.title)
 
-            VStack(alignment: .leading, spacing: 6) {
+            Group {
                 if message.isStreaming && message.text.isEmpty {
                     StreamingIndicator()
                         .frame(height: 22)
                 } else {
-                    Text(message.text)
+                    Text(replyText)
                         .font(.body)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                if let metadata = metadataText {
-                    Text(metadata)
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
                 }
             }
             .padding(.top, 10)
