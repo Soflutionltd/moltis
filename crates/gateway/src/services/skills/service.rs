@@ -1,3 +1,6 @@
+#[cfg(feature = "bundled-skills")]
+use std::sync::Arc;
+
 use {
     async_trait::async_trait,
     serde_json::Value,
@@ -79,7 +82,7 @@ impl SkillsService for NoopSkillsService {
 
         #[cfg(feature = "bundled-skills")]
         let skills = {
-            let bundled = std::sync::Arc::new(moltis_skills::bundled::BundledSkillStore::new());
+            let bundled = Arc::new(moltis_skills::bundled::BundledSkillStore::new());
             let composite = moltis_skills::discover::CompositeSkillDiscoverer::new(
                 Box::new(fs_discoverer),
                 bundled,
@@ -821,7 +824,7 @@ impl SkillsService for NoopSkillsService {
 
         #[cfg(feature = "bundled-skills")]
         let skills = {
-            let bundled = std::sync::Arc::new(moltis_skills::bundled::BundledSkillStore::new());
+            let bundled = Arc::new(moltis_skills::bundled::BundledSkillStore::new());
             let composite = moltis_skills::discover::CompositeSkillDiscoverer::new(
                 Box::new(fs_discoverer),
                 bundled,
