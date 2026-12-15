@@ -4,7 +4,6 @@ use {
     std::{
         collections::HashSet,
         path::{Path, PathBuf},
-        sync::Arc,
     },
 };
 
@@ -80,7 +79,7 @@ impl SkillsService for NoopSkillsService {
 
         #[cfg(feature = "bundled-skills")]
         let skills = {
-            let bundled = Arc::new(moltis_skills::bundled::BundledSkillStore::new());
+            let bundled = std::sync::Arc::new(moltis_skills::bundled::BundledSkillStore::new());
             let composite = moltis_skills::discover::CompositeSkillDiscoverer::new(
                 Box::new(fs_discoverer),
                 bundled,
@@ -822,7 +821,7 @@ impl SkillsService for NoopSkillsService {
 
         #[cfg(feature = "bundled-skills")]
         let skills = {
-            let bundled = Arc::new(moltis_skills::bundled::BundledSkillStore::new());
+            let bundled = std::sync::Arc::new(moltis_skills::bundled::BundledSkillStore::new());
             let composite = moltis_skills::discover::CompositeSkillDiscoverer::new(
                 Box::new(fs_discoverer),
                 bundled,
