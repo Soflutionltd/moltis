@@ -44,7 +44,10 @@ async fn start_test_server() -> TestServer {
     #[cfg(not(feature = "push-notifications"))]
     let (router, app_state) = build_gateway_base(state, methods, None);
 
+    #[cfg(feature = "web-ui")]
     let router = router.merge(moltis_web::web_routes());
+    #[cfg(all(feature = "native-api", not(feature = "web-ui")))]
+    let router = router.merge(moltis_httpd::native::routes());
     let app = finalize_gateway_app(router, app_state, false);
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -76,6 +79,29 @@ async fn root_redirects_to_onboarding_when_not_onboarded() {
     let body = resp.text().await.unwrap();
     assert!(body.contains("<title>moltis onboarding</title>"));
     assert!(body.contains("id=\"onboardingRoot\""));
+}
+
+#[cfg(all(feature = "native-api", not(feature = "web-ui")))]
+#[tokio::test]
+async fn native_client_discovery_has_no_web_interface() -> anyhow::Result<()> {
+    let server = start_test_server().await;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let base = format!("http://{}", server.addr);
+    let response = client
+        .get(format!("{base}/api/public/identity"))
+        .send()
+        .await?;
+    assert_eq!(response.status(), 200);
+    let info: serde_json::Value = response.json().await?;
+    assert_eq!(info["identity"]["name"], "Nexa");
+    assert!(info["graphql_enabled"].is_boolean());
+    for path in ["/", "/login", "/sw.js", "/assets/js/app.js", "/graphql"] {
+        let response = client.get(format!("{base}{path}")).send().await?;
+        assert!(response.status().is_client_error(), "{path}");
+    }
+    Ok(())
 }
 
 #[tokio::test]

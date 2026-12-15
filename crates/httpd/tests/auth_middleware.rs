@@ -1,3 +1,6 @@
+// All tests in this target already require the browser routes. Keep their
+// shared server fixtures under the same feature as the tests themselves.
+#![cfg(feature = "web-ui")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Integration tests for the auth middleware protecting API endpoints.
 
