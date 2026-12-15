@@ -32,7 +32,7 @@ enum Command {
         /// Local gateway address, for example 127.0.0.1:57791.
         #[arg(long)]
         target: SocketAddr,
-        /// Moltis executable used to give each new device its own API key,
+        /// Gateway executable used to give each new device its own API key,
         /// so the phone needs no password. Without it, the phone logs in.
         #[arg(long)]
         moltis_bin: Option<PathBuf>,
@@ -134,7 +134,7 @@ async fn main() -> Result<()> {
                     .with_context(|| format!("writing {}", path.display()))?;
                 println!("QR code saved to {}", path.display());
             }
-            println!("Scan it in the Moltis app within {minutes} minutes. It works once.");
+            println!("Scan it in the Nexa app within {minutes} minutes. It works once.");
         },
         Command::Devices => {
             let devices = files.devices_list()?;
