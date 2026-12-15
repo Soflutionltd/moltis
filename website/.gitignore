@@ -1,3 +1,5 @@
 .superset
 .playwright-mcp
 node_modules/
+.soflution-build/
+dist/

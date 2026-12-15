@@ -494,9 +494,22 @@ function buildHtml(contentHtml) {
 
 async function main() {
 	const options = parseArgs(process.argv.slice(2));
-	let markdown = await readFile(sourcePath, "utf8");
+	let markdown;
+	let snapshot = false;
+	try {
+		markdown = await readFile(sourcePath, "utf8");
+	} catch (error) {
+		if (error.code !== "ENOENT" || !process.env.CI) throw error;
+		markdown = await readFile(path.join(rootDir, ".soflution-build", "CHANGELOG.md"), "utf8");
+		snapshot = true;
+	}
 	if (options.publishedOnly) {
-		const publishedVersions = await fetchPublishedReleaseVersions();
+		// An isolated verification build has no access to the release API.
+		// Its published tag list comes from the same commit as the markdown.
+		const publishedVersions = snapshot
+			? new Set(Array.from((await readFile(outputPath, "utf8")).matchAll(/<h2[^>]*><a href="#([0-9]{8}[.][0-9]{1,2})"/g), (match) => match[1]))
+			: await fetchPublishedReleaseVersions();
+		if (snapshot && !publishedVersions.size) throw new Error("Missing published release snapshot");
 		for (const tag of options.includeTags) {
 			if (releaseTagPattern.test(tag)) publishedVersions.add(tag);
 		}

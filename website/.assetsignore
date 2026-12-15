@@ -7,3 +7,5 @@ scripts/
 .git/
 .gitignore
 .assetsignore
+.soflution-build/
+dist/

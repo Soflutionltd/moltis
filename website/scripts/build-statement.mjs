@@ -267,7 +267,15 @@ function buildHtml(contentHtml) {
 }
 
 async function main() {
-  const markdown = await readFile(sourcePath, "utf8");
+  // This page is optional. Do not mask errors reading a present source.
+  let markdown;
+  try {
+    markdown = await readFile(sourcePath, "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    process.stdout.write("No statement page in this revision.\n");
+    return;
+  }
   const contentHtml = renderMarkdown(markdown);
   const html = buildHtml(contentHtml);
   await mkdir(outputDir, { recursive: true });
