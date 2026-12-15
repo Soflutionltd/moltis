@@ -116,16 +116,17 @@ struct MessageBubble: View {
 
     /// Only the mascot and the reply belong in the conversation.
     private var assistantReply: some View {
-        HStack(alignment: .top, spacing: 10) {
+        let reply = replyText
+        return HStack(alignment: .top, spacing: 10) {
             NexaMascot(size: 26, isThinking: message.isStreaming)
                 .accessibilityLabel(agentName ?? message.role.title)
 
             Group {
-                if message.isStreaming && message.text.isEmpty {
+                if message.isStreaming && reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     StreamingIndicator()
                         .frame(height: 22)
                 } else {
-                    Text(replyText)
+                    Text(reply)
                         .font(.body)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
